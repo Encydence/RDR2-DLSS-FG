@@ -17,7 +17,7 @@ on:
       use_official_streamline_sdk:
         description: 'Clone and compile against official NVIDIA-RTX/Streamline headers'
         required: false
-        default: false
+        default: true
         type: boolean
 
 jobs:
@@ -28,14 +28,15 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Fetch official NVIDIA Streamline SDK headers (optional)
-        if: ${{ inputs.use_official_streamline_sdk == true }}
+      - name: Fetch official NVIDIA Streamline SDK headers
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.use_official_streamline_sdk == true }}
         shell: pwsh
         run: .\scripts\fetch_dependencies.ps1
 
       - name: Configure CMake (MSVC x64)
         shell: pwsh
         run: |
+          $useOfficial = ("${{ github.event_name }}" -ne "workflow_dispatch") -or ("${{ inputs.use_official_streamline_sdk }}" -eq "true")
           $argsList = @(
             "-S", ".",
             "-B", "build",
@@ -45,7 +46,7 @@ jobs:
             "-DBUILD_ASI_PLUGIN=ON",
             "-DFETCH_MINHOOK=ON"
           )
-          if ("${{ inputs.use_official_streamline_sdk }}" -eq "true") {
+          if ($useOfficial) {
             $argsList += "-DUSE_OFFICIAL_STREAMLINE_SDK=ON"
             $argsList += "-DSTREAMLINE_SDK_DIR=$PWD\external\Streamline"
           }
