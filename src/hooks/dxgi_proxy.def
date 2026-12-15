@@ -1,0 +1,18 @@
+LIBRARY dxgi
+EXPORTS
+    CreateDXGIFactory               = Proxy_CreateDXGIFactory               @1
+    CreateDXGIFactory1              = Proxy_CreateDXGIFactory1              @2
+    CreateDXGIFactory2              = Proxy_CreateDXGIFactory2              @3
+    DXGIDeclareAdapterRemovalSupport = Proxy_DXGIDeclareAdapterRemovalSupport @4
+    DXGIGetDebugInterface1          = Proxy_DXGIGetDebugInterface1          @5
+    DXGID3D10CreateDevice           = Proxy_DXGID3D10CreateDevice           @6
+    DXGID3D10CreateLayeredDevice    = Proxy_DXGID3D10CreateLayeredDevice    @7
+    DXGID3D10GetLayeredDeviceSize   = Proxy_DXGID3D10GetLayeredDeviceSize   @8
+    DXGID3D10RegisterLayers         = Proxy_DXGID3D10RegisterLayers         @9
+    DXGIReportAdapterConfiguration  = Proxy_DXGIReportAdapterConfiguration  @10
+    ApplyCompatResolutionQuirking   = Proxy_ApplyCompatResolutionQuirking   @11
+    CompatString                    = Proxy_CompatString                    @12
+    CompatValue                     = Proxy_CompatValue                     @13
+    DXGIDumpJournal                 = Proxy_DXGIDumpJournal                 @14
+    SetAppCompatStringPointer       = Proxy_SetAppCompatStringPointer       @15
+    UpdateHMDEmulationStatus        = Proxy_UpdateHMDEmulationStatus        @16

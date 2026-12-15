@@ -1,0 +1,384 @@
+#include "hooks/dx12_hook.h"
+#include "hooks/ngx_interceptor.h"
+#include "core/config.h"
+#include "core/hotkeys.h"
+#include "core/logger.h"
+#include "reflex2/camera_bridge.h"
+#include "reflex2/raw_input_hook.h"
+#include "streamline/streamline_bridge.h"
+
+#if defined(RDR2_HAS_MINHOOK) && RDR2_HAS_MINHOOK
+#include <MinHook.h>
+#endif
+
+#include <wrl/client.h>
+
+namespace rdr2mod {
+
+namespace {
+
+// Standard COM vtable indices for DXGI / D3D12 interfaces
+constexpr size_t kVTableIdx_IDXGIFactory2_CreateSwapChainForHwnd = 15;
+constexpr size_t kVTableIdx_IDXGISwapChain_Present               = 8;
+constexpr size_t kVTableIdx_IDXGISwapChain_ResizeBuffers         = 13;
+constexpr size_t kVTableIdx_IDXGISwapChain1_Present1             = 22;
+constexpr size_t kVTableIdx_ID3D12CommandQueue_ExecuteCmdLists   = 10;
+
+void* GetVTableEntry(void* comObj, size_t index) {
+    if (!comObj) return nullptr;
+    auto** vtable = *reinterpret_cast<void***>(comObj);
+    return vtable ? vtable[index] : nullptr;
+}
+
+} // namespace
+
+DX12Hook& DX12Hook::Instance() {
+    static DX12Hook instance;
+    return instance;
+}
+
+bool DX12Hook::Install() {
+    if (installed_.exchange(true)) {
+        return true;
+    }
+
+#if defined(RDR2_HAS_MINHOOK) && RDR2_HAS_MINHOOK
+#if !defined(RDR2_BUILD_AS_DXGI_PROXY) || !RDR2_BUILD_AS_DXGI_PROXY
+    HMODULE dxgiMod = GetModuleHandleW(L"dxgi.dll");
+    if (!dxgiMod) {
+        dxgiMod = LoadLibraryW(L"dxgi.dll");
+    }
+    if (dxgiMod) {
+        if (void* f1 = reinterpret_cast<void*>(GetProcAddress(dxgiMod, "CreateDXGIFactory1"))) {
+            if (MH_CreateHook(f1, &Hooked_CreateDXGIFactory1, reinterpret_cast<void**>(&origCreateDXGIFactory1_)) == MH_OK) {
+                MH_EnableHook(f1);
+            }
+        }
+        if (void* f2 = reinterpret_cast<void*>(GetProcAddress(dxgiMod, "CreateDXGIFactory2"))) {
+            if (MH_CreateHook(f2, &Hooked_CreateDXGIFactory2, reinterpret_cast<void**>(&origCreateDXGIFactory2_)) == MH_OK) {
+                MH_EnableHook(f2);
+            }
+        }
+        LOG_INFO("ASI mode: hooked dxgi.dll!CreateDXGIFactory1/2.");
+    }
+#endif
+
+    HMODULE d3d12Mod = GetModuleHandleW(L"d3d12.dll");
+    if (!d3d12Mod) {
+        d3d12Mod = LoadLibraryW(L"d3d12.dll");
+    }
+
+    if (d3d12Mod) {
+        void* createDev = reinterpret_cast<void*>(GetProcAddress(d3d12Mod, "D3D12CreateDevice"));
+        if (createDev) {
+            if (MH_CreateHook(createDev, &Hooked_D3D12CreateDevice, reinterpret_cast<void**>(&origD3D12CreateDevice_)) == MH_OK) {
+                MH_EnableHook(createDev);
+                LOG_INFO("Hooked d3d12.dll!D3D12CreateDevice.");
+            } else {
+                LOG_ERROR("Failed to hook d3d12.dll!D3D12CreateDevice.");
+            }
+        }
+    } else {
+        LOG_ERROR("Could not locate d3d12.dll. Ensure RDR2 is configured to use DirectX 12!");
+    }
+#else
+    LOG_WARN("MinHook disabled; DX12 hooks inactive.");
+#endif
+
+    return true;
+}
+
+void DX12Hook::Shutdown() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    installed_.store(false);
+    device_ = nullptr;
+    directQueue_ = nullptr;
+    lastDirectCmdList_ = nullptr;
+}
+
+void DX12Hook::OnFactoryCreated(REFIID /*riid*/, void** ppFactory) {
+    if (!ppFactory || !*ppFactory) {
+        return;
+    }
+
+    // Upgrade the DXGI factory via Streamline so DLSS-G can interpose swapchains cleanly.
+    if (StreamlineBridge::Instance().UpgradeInterface(ppFactory)) {
+        LOG_DEBUG("Upgraded IDXGIFactory via Streamline.");
+    }
+
+    IUnknown* unk = static_cast<IUnknown*>(*ppFactory);
+    Microsoft::WRL::ComPtr<IDXGIFactory2> factory2;
+    if (SUCCEEDED(unk->QueryInterface(IID_PPV_ARGS(&factory2))) && factory2) {
+        HookFactoryVtable(factory2.Get());
+    }
+}
+
+void DX12Hook::HookFactoryVtable(IDXGIFactory2* factory) {
+    if (!factory || factoryHooked_.exchange(true)) {
+        return;
+    }
+
+#if defined(RDR2_HAS_MINHOOK) && RDR2_HAS_MINHOOK
+    void* target = GetVTableEntry(factory, kVTableIdx_IDXGIFactory2_CreateSwapChainForHwnd);
+    if (target && MH_CreateHook(target, &Hooked_CreateSwapChainForHwnd, reinterpret_cast<void**>(&origCreateSwapChainForHwnd_)) == MH_OK) {
+        MH_EnableHook(target);
+        LOG_INFO("Hooked IDXGIFactory2::CreateSwapChainForHwnd.");
+    }
+#endif
+}
+
+void DX12Hook::HookSwapChainVtable(IDXGISwapChain1* swapChain) {
+    if (!swapChain || swapChainHooked_.exchange(true)) {
+        return;
+    }
+
+#if defined(RDR2_HAS_MINHOOK) && RDR2_HAS_MINHOOK
+    void* pPresent = GetVTableEntry(swapChain, kVTableIdx_IDXGISwapChain_Present);
+    void* pPresent1 = GetVTableEntry(swapChain, kVTableIdx_IDXGISwapChain1_Present1);
+    void* pResize = GetVTableEntry(swapChain, kVTableIdx_IDXGISwapChain_ResizeBuffers);
+
+    if (pPresent && MH_CreateHook(pPresent, &Hooked_Present, reinterpret_cast<void**>(&origPresent_)) == MH_OK) {
+        MH_EnableHook(pPresent);
+    }
+    if (pPresent1 && MH_CreateHook(pPresent1, &Hooked_Present1, reinterpret_cast<void**>(&origPresent1_)) == MH_OK) {
+        MH_EnableHook(pPresent1);
+    }
+    if (pResize && MH_CreateHook(pResize, &Hooked_ResizeBuffers, reinterpret_cast<void**>(&origResizeBuffers_)) == MH_OK) {
+        MH_EnableHook(pResize);
+    }
+    LOG_INFO("Hooked IDXGISwapChain Present / Present1 / ResizeBuffers.");
+#endif
+}
+
+void DX12Hook::HookCommandQueueVtable(ID3D12CommandQueue* queue) {
+    if (!queue || queueHooked_.exchange(true)) {
+        return;
+    }
+
+#if defined(RDR2_HAS_MINHOOK) && RDR2_HAS_MINHOOK
+    void* pExec = GetVTableEntry(queue, kVTableIdx_ID3D12CommandQueue_ExecuteCmdLists);
+    if (pExec && MH_CreateHook(pExec, &Hooked_ExecuteCommandLists, reinterpret_cast<void**>(&origExecuteCommandLists_)) == MH_OK) {
+        MH_EnableHook(pExec);
+        LOG_INFO("Hooked ID3D12CommandQueue::ExecuteCommandLists for PCL render-submit markers.");
+    }
+#endif
+}
+
+HRESULT WINAPI DX12Hook::Hooked_CreateDXGIFactory1(REFIID riid, void** ppFactory) {
+    auto& self = Instance();
+    const HRESULT hr = self.origCreateDXGIFactory1_(riid, ppFactory);
+    if (SUCCEEDED(hr) && ppFactory && *ppFactory) {
+        self.OnFactoryCreated(riid, ppFactory);
+    }
+    return hr;
+}
+
+HRESULT WINAPI DX12Hook::Hooked_CreateDXGIFactory2(UINT Flags, REFIID riid, void** ppFactory) {
+    auto& self = Instance();
+    const HRESULT hr = self.origCreateDXGIFactory2_(Flags, riid, ppFactory);
+    if (SUCCEEDED(hr) && ppFactory && *ppFactory) {
+        self.OnFactoryCreated(riid, ppFactory);
+    }
+    return hr;
+}
+
+HRESULT WINAPI DX12Hook::Hooked_D3D12CreateDevice(
+    IUnknown* pAdapter,
+    D3D_FEATURE_LEVEL MinimumFeatureLevel,
+    REFIID riid,
+    void** ppDevice) {
+    auto& self = Instance();
+    const HRESULT hr = self.origD3D12CreateDevice_(pAdapter, MinimumFeatureLevel, riid, ppDevice);
+
+    if (SUCCEEDED(hr) && ppDevice && *ppDevice) {
+        IUnknown* unk = static_cast<IUnknown*>(*ppDevice);
+        Microsoft::WRL::ComPtr<ID3D12Device> d3d12Dev;
+        if (SUCCEEDED(unk->QueryInterface(IID_PPV_ARGS(&d3d12Dev))) && d3d12Dev) {
+            Microsoft::WRL::ComPtr<IDXGIAdapter> adapter;
+            if (pAdapter) {
+                pAdapter->QueryInterface(IID_PPV_ARGS(&adapter));
+            }
+
+            {
+                std::lock_guard<std::mutex> lock(self.mutex_);
+                self.device_ = d3d12Dev.Get();
+            }
+
+            StreamlineBridge::Instance().BindD3D12Device(d3d12Dev.Get(), adapter.Get());
+            StreamlineBridge::Instance().UpgradeInterface(ppDevice);
+        }
+    }
+
+    return hr;
+}
+
+HRESULT STDMETHODCALLTYPE DX12Hook::Hooked_CreateSwapChainForHwnd(
+    IDXGIFactory2* selfFactory,
+    IUnknown* pDevice,
+    HWND hWnd,
+    const DXGI_SWAP_CHAIN_DESC1* pDesc,
+    const DXGI_SWAP_CHAIN_FULLSCREEN_DESC* pFullscreenDesc,
+    IDXGIOutput* pRestrictToOutput,
+    IDXGISwapChain1** ppSwapChain) {
+    auto& self = Instance();
+
+    if (pDevice) {
+        Microsoft::WRL::ComPtr<ID3D12CommandQueue> queue;
+        if (SUCCEEDED(pDevice->QueryInterface(IID_PPV_ARGS(&queue))) && queue) {
+            if (queue->GetDesc().Type == D3D12_COMMAND_LIST_TYPE_DIRECT) {
+                self.directQueue_ = queue.Get();
+                self.HookCommandQueueVtable(queue.Get());
+            }
+        }
+    }
+
+    const HRESULT hr = self.origCreateSwapChainForHwnd_(
+        selfFactory, pDevice, hWnd, pDesc, pFullscreenDesc, pRestrictToOutput, ppSwapChain);
+
+    if (SUCCEEDED(hr) && ppSwapChain && *ppSwapChain) {
+        self.gameHwnd_.store(hWnd);
+
+        if (pDesc) {
+            std::lock_guard<std::mutex> lock(self.mutex_);
+            self.backbufferWidth_ = pDesc->Width;
+            self.backbufferHeight_ = pDesc->Height;
+            self.backbufferCount_ = pDesc->BufferCount;
+            self.backbufferFormat_ = pDesc->Format;
+            LOG_INFO("SwapChain created: %ux%u, buffers=%u, format=%d, HWND=%p.",
+                     pDesc->Width, pDesc->Height, pDesc->BufferCount,
+                     static_cast<int>(pDesc->Format), hWnd);
+        }
+
+        // Upgrade swapchain so Streamline DLSS-G / Latewarp can present interpolated/warped frames.
+        void* scPtr = *ppSwapChain;
+        if (StreamlineBridge::Instance().UpgradeInterface(&scPtr)) {
+            *ppSwapChain = static_cast<IDXGISwapChain1*>(scPtr);
+            LOG_INFO("Upgraded IDXGISwapChain1 via Streamline.");
+        }
+
+        self.HookSwapChainVtable(*ppSwapChain);
+        RawInputHook::Instance().AttachToWindow(hWnd);
+    }
+
+    return hr;
+}
+
+void STDMETHODCALLTYPE DX12Hook::Hooked_ExecuteCommandLists(
+    ID3D12CommandQueue* selfQueue,
+    UINT numCommandLists,
+    ID3D12CommandList* const* ppCommandLists) {
+    auto& self = Instance();
+    const bool isDirect = (selfQueue == self.directQueue_);
+    if (isDirect) {
+        StreamlineBridge::Instance().MarkRenderSubmitStart();
+        if (numCommandLists > 0 && ppCommandLists) {
+            self.lastDirectCmdList_ = ppCommandLists[numCommandLists - 1];
+        }
+    }
+
+    self.origExecuteCommandLists_(selfQueue, numCommandLists, ppCommandLists);
+
+    if (isDirect) {
+        StreamlineBridge::Instance().MarkRenderSubmitEnd();
+    }
+}
+
+void DX12Hook::PrePresentCommon(IDXGISwapChain* swapChain) {
+    // Late-attach NGX hooks once RDR2 loads _nvngx.dll
+    NGXInterceptor::Instance().TryAttachToLoadedNGX();
+
+    // Poll hotkeys (F9/F10/F11/F12)
+    HotkeyManager::Instance().Poll();
+
+    // Refresh swapchain dimensions if needed
+    if (backbufferWidth_ == 0 || backbufferHeight_ == 0) {
+        DXGI_SWAP_CHAIN_DESC desc{};
+        if (swapChain && SUCCEEDED(swapChain->GetDesc(&desc))) {
+            backbufferWidth_ = desc.BufferDesc.Width;
+            backbufferHeight_ = desc.BufferDesc.Height;
+            backbufferCount_ = desc.BufferCount;
+            backbufferFormat_ = desc.BufferDesc.Format;
+        }
+    }
+
+    const uint32_t frameIdx = frameCounter_.fetch_add(1);
+    auto& sl = StreamlineBridge::Instance();
+    sl.BeginFrame(frameIdx);
+
+    const FrameResources res = NGXInterceptor::Instance().ConsumeLatestFrameResources();
+    const RawMouseSnapshot mouseSnap = RawInputHook::Instance().ConsumeSnapshot();
+
+    sl::Constants constants{};
+    sl::LatewarpOptions latewarpOpts{};
+    CameraBridge::Instance().BuildFrameData(
+        res,
+        mouseSnap,
+        backbufferWidth_,
+        backbufferHeight_,
+        constants,
+        latewarpOpts);
+
+    sl.PreparePresent(
+        lastDirectCmdList_,
+        res,
+        constants,
+        latewarpOpts,
+        backbufferWidth_,
+        backbufferHeight_,
+        backbufferFormat_,
+        backbufferCount_);
+
+    sl.MarkPresentStart();
+}
+
+void DX12Hook::PostPresentCommon() {
+    auto& sl = StreamlineBridge::Instance();
+    sl.MarkPresentEnd();
+    sl.MarkSimulationStart();
+}
+
+HRESULT STDMETHODCALLTYPE DX12Hook::Hooked_Present(IDXGISwapChain* selfSwap, UINT syncInterval, UINT flags) {
+    auto& self = Instance();
+    self.PrePresentCommon(selfSwap);
+    const HRESULT hr = self.origPresent_(selfSwap, syncInterval, flags);
+    self.PostPresentCommon();
+    return hr;
+}
+
+HRESULT STDMETHODCALLTYPE DX12Hook::Hooked_Present1(
+    IDXGISwapChain1* selfSwap,
+    UINT syncInterval,
+    UINT flags,
+    const DXGI_PRESENT_PARAMETERS* presentParameters) {
+    auto& self = Instance();
+    self.PrePresentCommon(selfSwap);
+    const HRESULT hr = self.origPresent1_(selfSwap, syncInterval, flags, presentParameters);
+    self.PostPresentCommon();
+    return hr;
+}
+
+HRESULT STDMETHODCALLTYPE DX12Hook::Hooked_ResizeBuffers(
+    IDXGISwapChain* selfSwap,
+    UINT bufferCount,
+    UINT width,
+    UINT height,
+    DXGI_FORMAT newFormat,
+    UINT swapChainFlags) {
+    auto& self = Instance();
+    LOG_INFO("SwapChain::ResizeBuffers(%ux%u, buffers=%u, fmt=%d) - releasing capture pool.",
+             width, height, bufferCount, static_cast<int>(newFormat));
+
+    NGXInterceptor::Instance().ResetCapturePool();
+
+    const HRESULT hr = self.origResizeBuffers_(selfSwap, bufferCount, width, height, newFormat, swapChainFlags);
+    if (SUCCEEDED(hr)) {
+        std::lock_guard<std::mutex> lock(self.mutex_);
+        if (width > 0) self.backbufferWidth_ = width;
+        if (height > 0) self.backbufferHeight_ = height;
+        if (bufferCount > 0) self.backbufferCount_ = bufferCount;
+        if (newFormat != DXGI_FORMAT_UNKNOWN) self.backbufferFormat_ = newFormat;
+    }
+    return hr;
+}
+
+} // namespace rdr2mod
