@@ -21,6 +21,7 @@ namespace {
 
 HMODULE g_selfModule = nullptr;
 std::once_flag g_initOnce;
+thread_local bool g_inModInit = false;
 
 std::wstring GetModuleDirectory(HMODULE mod) {
     wchar_t pathBuf[MAX_PATH]{};
@@ -93,7 +94,18 @@ void ShutdownMod() {
 
 namespace rdr2mod {
 
+bool IsModInitializingOnCurrentThread() {
+    return g_inModInit;
+}
+
 void EnsureModRuntimeInitialized() {
+    if (g_inModInit) {
+        return;
+    }
+    struct Guard {
+        Guard() { g_inModInit = true; }
+        ~Guard() { g_inModInit = false; }
+    } guard;
     std::call_once(g_initOnce, InitializeRuntimeInternal);
 }
 

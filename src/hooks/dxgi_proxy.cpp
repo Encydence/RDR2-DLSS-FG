@@ -75,36 +75,45 @@ HMODULE DXGIProxy::GetSystemDXGIModule() {
 extern "C" {
 
 HRESULT WINAPI Proxy_CreateDXGIFactory(REFIID riid, void** ppFactory) {
-    rdr2mod::EnsureModRuntimeInitialized();
+    const bool reentrant = rdr2mod::IsModInitializingOnCurrentThread();
+    if (!reentrant) {
+        rdr2mod::EnsureModRuntimeInitialized();
+    }
     auto fn = rdr2mod::GetRealExport<rdr2mod::PFN_CreateDXGIFactory>("CreateDXGIFactory");
     if (!fn) return E_FAIL;
 
     const HRESULT hr = fn(riid, ppFactory);
-    if (SUCCEEDED(hr) && ppFactory && *ppFactory) {
+    if (!reentrant && SUCCEEDED(hr) && ppFactory && *ppFactory) {
         rdr2mod::DX12Hook::Instance().OnFactoryCreated(riid, ppFactory);
     }
     return hr;
 }
 
 HRESULT WINAPI Proxy_CreateDXGIFactory1(REFIID riid, void** ppFactory) {
-    rdr2mod::EnsureModRuntimeInitialized();
+    const bool reentrant = rdr2mod::IsModInitializingOnCurrentThread();
+    if (!reentrant) {
+        rdr2mod::EnsureModRuntimeInitialized();
+    }
     auto fn = rdr2mod::GetRealExport<rdr2mod::PFN_CreateDXGIFactory1>("CreateDXGIFactory1");
     if (!fn) return E_FAIL;
 
     const HRESULT hr = fn(riid, ppFactory);
-    if (SUCCEEDED(hr) && ppFactory && *ppFactory) {
+    if (!reentrant && SUCCEEDED(hr) && ppFactory && *ppFactory) {
         rdr2mod::DX12Hook::Instance().OnFactoryCreated(riid, ppFactory);
     }
     return hr;
 }
 
 HRESULT WINAPI Proxy_CreateDXGIFactory2(UINT Flags, REFIID riid, void** ppFactory) {
-    rdr2mod::EnsureModRuntimeInitialized();
+    const bool reentrant = rdr2mod::IsModInitializingOnCurrentThread();
+    if (!reentrant) {
+        rdr2mod::EnsureModRuntimeInitialized();
+    }
     auto fn = rdr2mod::GetRealExport<rdr2mod::PFN_CreateDXGIFactory2>("CreateDXGIFactory2");
     if (!fn) return E_FAIL;
 
     const HRESULT hr = fn(Flags, riid, ppFactory);
-    if (SUCCEEDED(hr) && ppFactory && *ppFactory) {
+    if (!reentrant && SUCCEEDED(hr) && ppFactory && *ppFactory) {
         rdr2mod::DX12Hook::Instance().OnFactoryCreated(riid, ppFactory);
     }
     return hr;

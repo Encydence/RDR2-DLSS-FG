@@ -11,6 +11,8 @@ namespace rdr2mod {
 
 namespace {
 
+constexpr sl::Feature kFeatureIdLatewarp = 6;
+
 void StreamlineLogCallback(sl::LogLevel level, const char* msg) {
     if (!msg) return;
     switch (level) {
@@ -94,7 +96,7 @@ bool StreamlineBridge::LoadAndInit(const std::wstring& gameRootDir) {
         sl::kFeatureDLSS_G,
         sl::kFeatureReflex,
         sl::kFeaturePCL,
-        sl::kFeatureLatewarp,
+        kFeatureIdLatewarp,
     };
 
     sl::Preferences pref{};
@@ -113,6 +115,10 @@ bool StreamlineBridge::LoadAndInit(const std::wstring& gameRootDir) {
     pref.engine = sl::EngineType::eCustom;
     pref.engineVersion = "RAGE-RDR2";
     pref.renderAPI = sl::RenderAPI::eD3D12;
+
+    LOG_INFO("Calling slInit() (sdkVersion=0x%llX, pluginDir='%ls')...",
+             static_cast<unsigned long long>(sl::kSDKVersion),
+             pluginDirStr.c_str());
 
     const sl::Result initRes = fnInit_(pref, sl::kSDKVersion);
     if (initRes != sl::Result::eOk) {
@@ -178,8 +184,8 @@ void StreamlineBridge::ResolveFeatureExports() {
     }
 
     if (status_.latewarpSupported) {
-        resolveFeature(sl::kFeatureLatewarp, "slLatewarpSetOptions", fnLatewarpSetOptions_);
-        resolveFeature(sl::kFeatureLatewarp, "slLatewarpGetState", fnLatewarpGetState_);
+        resolveFeature(kFeatureIdLatewarp, "slLatewarpSetOptions", fnLatewarpSetOptions_);
+        resolveFeature(kFeatureIdLatewarp, "slLatewarpGetState", fnLatewarpGetState_);
     }
 }
 
@@ -225,7 +231,7 @@ bool StreamlineBridge::BindD3D12Device(ID3D12Device* device, IDXGIAdapter* adapt
     status_.dlssgSupported = checkFeature(sl::kFeatureDLSS_G, "DLSS Frame Generation (sl.dlss_g)");
     status_.reflexSupported = checkFeature(sl::kFeatureReflex, "NVIDIA Reflex (sl.reflex)");
     status_.pclSupported = checkFeature(sl::kFeaturePCL, "PC Latency Markers (sl.pcl)");
-    status_.latewarpSupported = checkFeature(sl::kFeatureLatewarp, "Reflex 2 Frame Warp (sl.latewarp)");
+    status_.latewarpSupported = checkFeature(kFeatureIdLatewarp, "Reflex 2 Frame Warp (sl.latewarp)");
 
     ResolveFeatureExports();
 
@@ -351,7 +357,10 @@ void StreamlineBridge::PreparePresent(
         tags.reserve(3);
 
         if (resources.depth) {
-            sl::Resource r(sl::ResourceType::eTex2d, resources.depth, static_cast<uint32_t>(resources.depthState));
+            sl::Resource r{};
+            r.type = sl::ResourceType::eTex2d;
+            r.native = resources.depth;
+            r.state = static_cast<uint32_t>(resources.depthState);
             r.width = resources.depthWidth;
             r.height = resources.depthHeight;
             ownedResources.push_back(r);
@@ -360,7 +369,10 @@ void StreamlineBridge::PreparePresent(
         }
 
         if (resources.motionVectors) {
-            sl::Resource r(sl::ResourceType::eTex2d, resources.motionVectors, static_cast<uint32_t>(resources.mvecState));
+            sl::Resource r{};
+            r.type = sl::ResourceType::eTex2d;
+            r.native = resources.motionVectors;
+            r.state = static_cast<uint32_t>(resources.mvecState);
             r.width = resources.mvecWidth;
             r.height = resources.mvecHeight;
             ownedResources.push_back(r);
@@ -369,7 +381,10 @@ void StreamlineBridge::PreparePresent(
         }
 
         if (cfg.enableHudlessCapture && resources.hudlessColor) {
-            sl::Resource r(sl::ResourceType::eTex2d, resources.hudlessColor, static_cast<uint32_t>(resources.hudlessState));
+            sl::Resource r{};
+            r.type = sl::ResourceType::eTex2d;
+            r.native = resources.hudlessColor;
+            r.state = static_cast<uint32_t>(resources.hudlessState);
             r.width = resources.hudlessWidth;
             r.height = resources.hudlessHeight;
             ownedResources.push_back(r);
