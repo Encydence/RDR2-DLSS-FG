@@ -13,16 +13,17 @@ namespace {
 
 constexpr sl::Feature kFeatureIdLatewarp = 6;
 
-void StreamlineLogCallback(sl::LogLevel level, const char* msg) {
+void StreamlineLogCallback(sl::LogType type, const char* msg) {
     if (!msg) return;
-    switch (level) {
-        case sl::LogLevel::eVerbose:
-            LOG_DEBUG("[SL] %s", msg);
+    switch (type) {
+        case sl::LogType::eWarn:
+            LOG_WARN("[SL] %s", msg);
             break;
-        case sl::LogLevel::eDefault:
-            LOG_INFO("[SL] %s", msg);
+        case sl::LogType::eError:
+            LOG_ERROR("[SL] %s", msg);
             break;
         default:
+            LOG_INFO("[SL] %s", msg);
             break;
     }
 }
@@ -207,7 +208,7 @@ bool StreamlineBridge::BindD3D12Device(ID3D12Device* device, IDXGIAdapter* adapt
         DXGI_ADAPTER_DESC desc{};
         if (SUCCEEDED(adapter->GetDesc(&desc))) {
             luid = desc.AdapterLuid;
-            adapterInfo.deviceLUID = &luid;
+            adapterInfo.deviceLUID = reinterpret_cast<uint8_t*>(&luid);
             adapterInfo.deviceLUIDSizeInBytes = sizeof(LUID);
             LOG_INFO("Bound D3D12 device on GPU: %ls (Vendor=0x%04X, Device=0x%04X).",
                      desc.Description, desc.VendorId, desc.DeviceId);
@@ -297,7 +298,8 @@ void StreamlineBridge::MarkSimulationEnd() {
 
 void StreamlineBridge::MarkInputSample() {
     if (fnPCLSetMarker_ && currentFrameToken_) {
-        fnPCLSetMarker_(sl::PCLMarker::eInputSample, *currentFrameToken_);
+        // 6 = INPUT_SAMPLE marker value in NVIDIA Reflex / PCL ABI
+        fnPCLSetMarker_(static_cast<sl::PCLMarker>(6), *currentFrameToken_);
     }
 }
 

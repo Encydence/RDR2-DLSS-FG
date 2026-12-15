@@ -110,6 +110,12 @@ enum class Boolean : uint8_t {
     eInvalid = 2,
 };
 
+enum class LogType : uint32_t {
+    eWarn  = 0,
+    eError = 1,
+    eCount
+};
+
 enum class LogLevel : uint32_t {
     eOff     = 0,
     eDefault = 1,
@@ -141,7 +147,7 @@ enum class PreferenceFlags : uint64_t {
     eUseFrameBasedResourceTagging = 1ull << 6,
 };
 
-using PFun_LogMessageCallback = void (*)(LogLevel type, const char* msg);
+using PFun_LogMessageCallback = void (*)(LogType type, const char* msg);
 
 struct Preferences {
     bool showConsole = false;
@@ -163,7 +169,7 @@ struct Preferences {
 };
 
 struct AdapterInfo {
-    LUID* deviceLUID = nullptr;
+    uint8_t* deviceLUID = nullptr;
     uint32_t deviceLUIDSizeInBytes = 0;
     void* vkPhysicalDevice = nullptr;
 };
