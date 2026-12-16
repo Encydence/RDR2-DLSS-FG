@@ -80,7 +80,7 @@ void HotkeyManager::Poll() {
         const ModConfig reloaded = ConfigManager::Instance().GetSnapshot();
         OsdOverlay::Instance().SetPinned(reloaded.osdPinned);
         LOG_INFO("[Hotkey] Reloaded RDR2_DLSSG_Reflex2.ini");
-        OsdOverlay::Instance().ShowNotification("Wczytano konfiguracje");
+        OsdOverlay::Instance().ShowNotification("Config reloaded");
     }
 }
 

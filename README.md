@@ -1,94 +1,109 @@
 # RDR2 DLSS Frame Generation & NVIDIA Reflex 2 Mod
 
-Mod w języku C++20 dla **Red Dead Redemption 2 (DirectX 12)**, integrujący **NVIDIA Streamline SDK** w celu dodania obsługi:
-- **DLSS Frame Generation (DLSS-G)** — 2× FG (RTX 40/50) oraz Multi-Frame Generation 3×/4×/Dynamic (RTX 50),
-- **NVIDIA Reflex 1 (Low Latency / Low Latency + Boost)** oraz znaczników **PC Latency (PCL)**,
-- **NVIDIA Reflex 2 (Frame Warp / `sl.latewarp`)** z przechwytywaniem surowego wejścia myszy (`WM_INPUT`) i predykcją rotacji kamery tuż przed `Present`,
-- **HUD-less Capture** — automatycznego przechwytywania bufora koloru bezpośrednio z wyjścia natywnego DLSS RDR2 (przed renderowaniem HUD-u), co eliminuje artefakty ghostingu na minimapie i celowniku.
+A native C++20 DirectX 12 mod for **Red Dead Redemption 2** that integrates **NVIDIA Streamline SDK** directly with RDR2's built-in NGX DLSS pipeline to add:
+
+- **DLSS Frame Generation (DLSS-G)** — 2× Frame Generation on RTX 40/50 GPUs and Multi-Frame Generation (3×–6× & Dynamic MFG) on RTX 50-series GPUs.
+- **NVIDIA Reflex Low Latency (+ Boost)** & **PC Latency (PCL)** frame markers (`SimulationStart`, `RenderSubmit`, `Present`, `InputSample`).
+- **NVIDIA Reflex 2 (Frame Warp / `sl.latewarp`) readiness** — Raw Input (`WM_INPUT`) sub-frame sampling, version-matched `sl.latewarp.dll` loading, and configurable DLSS-G ↔ Reflex 2 coexistence policies.
+- **Minimal Monochrome OSD** — resolution-aware (1080p → 4K+), click-through, top-right status overlay with smooth fade-in/out and optional pinning (`F8`).
+- **Persistent Settings** — every hotkey change is automatically saved to `RDR2_DLSSG_Reflex2.ini` and restored on the next session.
+
+> **Single-Player Only:** Do **not** use this mod in *Red Dead Online*. Modifying DXGI/NGX libraries in multiplayer may trigger anti-cheat enforcement.
 
 ---
 
-## Architektura moda
+## Requirements
 
-| Moduł | Pliki | Zadanie |
-| --- | --- | --- |
-| **Proxy DXGI / Loader** | `src/hooks/dxgi_proxy.*`, `src/dllmain.cpp` | Przechwytuje `CreateDXGIFactory*` przed inicjalizacją RAGE (bez ryzyka Loader Lock w `DllMain`) i przekazuje interfejsy do Streamline. Projekt buduje zarówno samodzielny `dxgi.dll`, jak i wtyczkę `RDR2_DLSSG_Reflex2.asi`. |
-| **Hooki DX12 / SwapChain** | `src/hooks/dx12_hook.*` | Hookuje `D3D12CreateDevice`, `CreateSwapChainForHwnd`, `ExecuteCommandLists`, `Present`/`Present1` oraz `ResizeBuffers`, sterując tokenami klatek i znacznikami PCL. |
-| **Interceptor NGX** | `src/hooks/ngx_interceptor.*`, `src/hooks/resource_capture.*` | Hookuje `NVSDK_NGX_D3D12_CreateFeature` i `NVSDK_NGX_D3D12_EvaluateFeature` w `_nvngx.dll`. Odczytuje natywne zasoby RDR2 (`Depth`, `MotionVectors`, `Output`, `Jitter`, `MV.Scale`, `Reset`) i wykonuje bezpieczne kopie tekstur na GPU (`CopyResource`), aby silnik RAGE nie nadpisał ich przed `Present`. |
-| **Mostek Streamline & Reflex 2** | `src/streamline/streamline_bridge.*`, `src/streamline/sl_abi_compat.h` | Dynamicznie ładuje `sl.interposer.dll` oraz wtyczki `sl.dlss_g`, `sl.reflex`, `sl.pcl`, `sl.latewarp`, obsługując politykę współistnienia DLSS-G ↔ Reflex 2 (`PreferFrameGen`, `PreferReflex2`, `ForceBoth`). |
-| **Reflex 2 Input & Camera** | `src/reflex2/raw_input_hook.*`, `src/reflex2/camera_bridge.*` | Próbkuje `WM_INPUT` z czasem QPC do samego `Present`, emituje `eInputSample` i wylicza zaktualizowane macierze kamery dla Frame Warp (analitycznie lub z opcjonalnego skanera AOB macierzy ViewProjection silnika RAGE). |
-| **Konfiguracja i skróty** | `src/core/config.*`, `src/core/hotkeys.*`, `src/core/logger.*` | Obsługa `RDR2_DLSSG_Reflex2.ini`, przeładowanie konfiguracji w locie (`F12`) oraz log diagnostyczny `RDR2_DLSSG_Reflex2.log`. |
-
----
-
-## Wymagania systemowe i programowe
-
-### Do gry (runtime)
-1. **Red Dead Redemption 2** skonfigurowane na **DirectX 12** (nie Vulkan) z włączonym w ustawieniach gry **NVIDIA DLSS** (dowolny tryb: Quality / Balanced / Performance / DLAA — wymagane, aby gra generowała wektory ruchu i bufor głębi przez NGX).
-2. **Windows 10/11 (x64)** z włączonym **Hardware-Accelerated GPU Scheduling (HAGS)** w *Ustawienia → System → Ekran → Grafika → Zmień domyślne ustawienia grafiki*.
-3. Karta graficzna **NVIDIA GeForce RTX serii 40 lub 50** z aktualnymi sterownikami Game Ready (dla DLSS-G / MFG i Reflex 2).
-4. **Oficjalne biblioteki NVIDIA Streamline SDK** (nie są redystrybuowane w tym repozytorium ze względu na licencję NVIDIA) umieszczone w folderze `<RDR2>\streamline\`:
+### Runtime (Playing the Game)
+1. **Red Dead Redemption 2** set to **DirectX 12** (Vulkan is not supported).
+2. **In-game NVIDIA DLSS** enabled (any preset, e.g. Quality / Balanced / DLAA) — RDR2 exposes its native Depth and Motion Vector buffers through NGX DLSS.
+3. **In-game NVIDIA Reflex disabled** in RDR2's graphics menu so it does not conflict with Streamline's `sl.reflex`.
+4. **Windows 10/11 (x64)** with **Hardware-Accelerated GPU Scheduling (HAGS)** enabled (*Settings → System → Display → Graphics → Change default graphics settings*).
+5. **NVIDIA GeForce RTX 40 or RTX 50 series GPU** with up-to-date Game Ready drivers.
+6. **Official NVIDIA Streamline SDK runtime binaries** (not redistributed in this repository due to NVIDIA's license), downloaded from [NVIDIA-RTX/Streamline Releases](https://github.com/NVIDIA-RTX/Streamline/releases) (`bin/x64/`) and placed in `<RDR2>\streamline\`:
    - `sl.interposer.dll`
    - `sl.common.dll`
-   - `sl.dlss_g.dll` + `nvngx_dlssg.dll`
+   - `sl.dlss_g.dll` *(and `nvngx_dlssg.dll` if not already supplied by driver/NVIDIA App)*
    - `sl.reflex.dll`
    - `sl.pcl.dll`
-   - `sl.latewarp.dll` + `nvngx_latewarp.dll` *(dla Reflex 2 Frame Warp — dostępne w SDK Reflex 2 / nowszych wydaniach Streamline)*
-
-### Do kompilacji ze źródeł
-- **Visual Studio 2022** (lub Build Tools 2022) z pakietem *Desktop development with C++* (MSVC x64 + Windows 10/11 SDK)
-- **CMake 3.24+**
-- **Git** (do automatycznego pobrania MinHook oraz opcjonalnie oficjalnych nagłówków `NVIDIA-RTX/Streamline`)
+   - *(Optional for Reflex 2 Frame Warp)* `sl.latewarp.dll` + `nvngx_latewarp.dll` — **must match the exact major.minor version** of `sl.interposer.dll` / `sl.common.dll`.
 
 ---
 
-## Kompilacja
+## Installation
 
-1. *(Zalecane)* Pobierz oficjalne nagłówki NVIDIA Streamline SDK, aby gwarantować 100% zgodność ABI z wersją `sl.interposer.dll`, której używasz:
-   ```powershell
-   .\scripts\fetch_dependencies.ps1
+### Option A — Standalone `dxgi.dll` Proxy (Recommended)
+1. Download the compiled release artifact (`RDR2-DLSSG-Reflex2-win64.zip`) from GitHub Actions / Releases.
+2. Extract **`dxgi.dll`** and **`RDR2_DLSSG_Reflex2.ini`** into your Red Dead Redemption 2 root directory (next to `RDR2.exe`).
+3. Create a **`streamline\`** subfolder next to `RDR2.exe` and copy the NVIDIA Streamline `sl.*.dll` files into it:
+   ```text
+   Red Dead Redemption 2\
+   ├── RDR2.exe
+   ├── dxgi.dll
+   ├── RDR2_DLSSG_Reflex2.ini
+   └── streamline\
+       ├── sl.interposer.dll
+       ├── sl.common.dll
+       ├── sl.dlss_g.dll
+       ├── sl.reflex.dll
+       ├── sl.pcl.dll
+       └── (optional, matching version) sl.latewarp.dll / nvngx_latewarp.dll
    ```
-2. Zbuduj moda (`dxgi.dll` oraz `RDR2_DLSSG_Reflex2.asi`):
-   ```powershell
-   # Z oficjalnymi nagłówkami Streamline SDK (zalecane):
-   .\scripts\build.ps1 -Configuration Release -UseOfficialStreamlineSdk
+4. Launch RDR2 in **DirectX 12** with **Windowed Borderless** mode and **DLSS** enabled.
 
-   # Lub z wbudowaną warstwą nagłówków zgodną z ABI Streamline 2.7+:
-   .\scripts\build.ps1 -Configuration Release
-   ```
-3. Gotowe pliki zostaną skopiowane do folderu `dist\`.
+### Option B — `.asi` Plugin (If Another Mod Uses `dxgi.dll`, e.g., ReShade)
+1. Install *Ultimate ASI Loader* (`version.dll` or `dinput8.dll`).
+2. Copy **`RDR2_DLSSG_Reflex2.asi`** and **`RDR2_DLSSG_Reflex2.ini`** next to `RDR2.exe`, and place the Streamline DLLs in `<RDR2>\streamline\`.
 
 ---
 
-## Instalacja w Red Dead Redemption 2
+## In-Game Hotkeys
 
-### Wariant A — Proxy `dxgi.dll` (zalecany)
-1. Skopiuj z `dist\` do głównego katalogu gry (obok `RDR2.exe`):
-   - `dxgi.dll`
-   - `RDR2_DLSSG_Reflex2.ini`
-2. Utwórz katalog `<RDR2>\streamline\` i skopiuj do niego pliki DLL ze Streamline / Reflex 2 SDK.
-3. Uruchom grę w trybie **DirectX 12** z włączonym **DLSS** w ustawieniach graficznych.
+All hotkey changes are persisted automatically to `RDR2_DLSSG_Reflex2.ini`.
 
-### Wariant B — Wtyczka `.asi` (jeśli używasz już innego `dxgi.dll`, np. ReShade)
-1. Zainstaluj *Ultimate ASI Loader* (`version.dll` lub `dinput8.dll`).
-2. Skopiuj `RDR2_DLSSG_Reflex2.asi` oraz `RDR2_DLSSG_Reflex2.ini` obok `RDR2.exe`, a pliki Streamline do `<RDR2>\streamline\`.
-
----
-
-## Skróty klawiszowe w grze
-
-| Klawisz | Działanie |
+| Key | Action |
 | --- | --- |
-| `F9` | Włącz / wyłącz DLSS Frame Generation |
-| `F10` | Zmień mnożnik DLSS-G (`2×` → `3×` → `4×`, zależnie od GPU) |
-| `F11` | Przełącz tryb Reflex (`Off` → `Reflex 1` → `Reflex 1 + Boost` → `Reflex 2 Frame Warp`) |
-| `F12` | Przeładuj `RDR2_DLSSG_Reflex2.ini` bez restartu gry |
+| `F8` | Pin / auto-hide the minimal monochrome OSD |
+| `F9` | Toggle DLSS Frame Generation (`ON` / `OFF`) |
+| `F10` | Cycle Frame Generation multiplier (`2×` → `3×` → `4×` → up to GPU max) |
+| `F11` | Cycle Reflex mode (`Off` → `Reflex 1` → `Reflex 1 + Boost` → `Reflex 2 Frame Warp`) |
+| `F12` | Reload `RDR2_DLSSG_Reflex2.ini` live without restarting the game |
 
 ---
 
-## Ważne uwagi techniczne i ograniczenia
+## Architecture
 
-- **Współistnienie DLSS-G i Reflex 2 Frame Warp:** W aktualnych wydaniach NVIDIA Streamline wtyczki `sl.dlss_g` oraz `sl.latewarp` mają ograniczenia jednoczesnego działania zależne od wersji sterownika i SDK. Domyślna polityka `CoexistencePolicy=0 (PreferFrameGen)` automatycznie używa Reflex 1 + Boost podczas aktywnego DLSS-G i przełącza się na Reflex 2 Frame Warp po wyłączeniu Frame Generation (`F9`). Można to zmienić w pliku INI (`PreferReflex2` lub `ForceBoth`).
-- **Brak wsparcia dla Red Dead Online:** Nie uruchamiaj moda w trybie wieloosobowym *Red Dead Online* — modyfikacja biblioteki DXGI / NGX może zostać wykryta przez system anty-cheat. Używaj wyłącznie w trybie fabularnym (Single Player).
-- **Kalibracja Reflex 2 dla konkretnego builda gry:** Domyślny model predykcji kamery działa w oparciu o `WM_INPUT` i parametry FOV/czułości z pliku INI. Aby uzyskać pełną zgodność translacyjno-rotacyjną dla konkretnej wersji `RDR2.exe` (Steam / Rockstar / Epic), możesz uzupełnić sekcję `[CameraScanner]` w `RDR2_DLSSG_Reflex2.ini` o sygnaturę AOB macierzy ViewProjection silnika RAGE.
-- **Diagnostyka:** Po uruchomieniu gry sprawdź plik `RDR2_DLSSG_Reflex2.log` obok `RDR2.exe` — zawiera on status załadowania `sl.interposer.dll`, wykryte funkcje (`dlss_g`, `reflex`, `pcl`, `latewarp`), stan HAGS oraz potwierdzenie podpięcia do `_nvngx.dll`.
+| Component | Files | Responsibility |
+| --- | --- | --- |
+| **DXGI Proxy & Runtime Init** | `src/hooks/dxgi_proxy.*`, `src/dllmain.cpp` | Intercepts `CreateDXGIFactory*` safely outside Windows Loader Lock with re-entrancy guards so `slInit()` executes before RAGE creates its D3D12 device. |
+| **D3D12 & SwapChain Hooks** | `src/hooks/dx12_hook.*` | Hooks `D3D12CreateDevice` (filtered to NVIDIA adapters `0x10DE`), `CreateSwapChain*`, `ExecuteCommandLists`, `Present`/`Present1`, and `ResizeBuffers`; drives Streamline frame tokens, `GetCurrentBackBufferIndex()`, and Reflex Sleep at frame start. |
+| **NGX Interceptor & GPU Ring Buffer** | `src/hooks/ngx_interceptor.*`, `src/hooks/resource_capture.*` | Hooks `_nvngx.dll` (`NVSDK_NGX_D3D12_CreateFeature` / `EvaluateFeature`) via `NVSDK_NGX_Parameter` to capture Depth (Reversed-Z), Motion Vectors (`Pixel +, +`), Jitter, Subrect extents, and Reset flags into an 8-frame GPU ring buffer paired 1:1 with `Present` via a thread-safe FIFO queue. |
+| **Streamline & Reflex 2 Bridge** | `src/streamline/streamline_bridge.*`, `src/streamline/sl_abi_compat.h` | Dynamically loads `sl.interposer.dll` and feature plugins (`sl.dlss_g`, `sl.reflex`, `sl.pcl`, version-checked `sl.latewarp`). |
+| **Reflex 2 Input & Camera Bridge** | `src/reflex2/raw_input_hook.*`, `src/reflex2/camera_bridge.*` | Samples `WM_INPUT` mouse deltas with QPC timestamps, throttles `INPUT_SAMPLE` markers to once per frame, normalizes NGX pixel-space MVs to Streamline `[-1, 1]` UV space, and supports optional RAGE ViewProjection AOB scanning. |
+| **Minimal Monochrome OSD & Config** | `src/ui/osd_overlay.*`, `src/core/config.*`, `src/core/hotkeys.*` | Click-through GDI+ per-pixel alpha overlay in the top-right corner with 4K auto-scaling, smooth fade-in/out, and automatic INI persistence. |
+
+---
+
+## Building from Source
+
+### Cloud Build via GitHub Actions (No Local Compiler Required)
+Push to `main` (or trigger **Actions → Build RDR2 DLSS-G + Reflex 2 Mod → Run workflow**). The workflow automatically fetches official `NVIDIA-RTX/Streamline` headers and MinHook `v1.3.4`, compiles both `dxgi.dll` and `RDR2_DLSSG_Reflex2.asi` on `windows-latest`, and uploads `RDR2-DLSSG-Reflex2-win64.zip` under **Artifacts**.
+
+### Local Build (Windows x64)
+Requires **Visual Studio 2022/2026 Build Tools (Desktop development with C++)**, **CMake 3.24+**, and **Git**:
+
+```powershell
+.\scripts\fetch_dependencies.ps1
+.\scripts\build.ps1 -Configuration Release -UseOfficialStreamlineSdk
+```
+
+Compiled binaries and config are copied to `dist\`.
+
+---
+
+## Recommended Settings & Troubleshooting
+
+- **G-Sync / VRR + Frame Generation:** Enable **G-Sync** + **V-Sync ON** in NVIDIA Control Panel / NVIDIA App (for `RDR2.exe`) and keep **V-Sync OFF** in the in-game menu for smooth flip-metered frame pacing without monitor flicker.
+- **In-Game DLSS Sharpness:** Set RDR2's DLSS Sharpness slider to **0** to avoid post-process edge shimmering on vegetation.
+- **Diagnostics:** Check `RDR2_DLSSG_Reflex2.log` next to `RDR2.exe` for Streamline initialization status, GPU feature capabilities, and captured NGX frame metadata.
+- **Reflex 2 (`sl.latewarp`) Status:** Full Reflex 2 Frame Warp requires (1) version-matched `sl.latewarp.dll` + `nvngx_latewarp.dll`, (2) the official `sl_latewarp.h` SDK ABI header when publicly released by NVIDIA, and (3) a verified RAGE camera matrix AOB signature in `[CameraScanner]` for your specific `RDR2.exe` build. Without matching `sl.latewarp.dll`, the mod automatically falls back to **Reflex 1 + Boost**.

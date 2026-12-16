@@ -278,7 +278,7 @@ void DX12Hook::OnSwapChainCreated(
     if (hWnd) {
         RawInputHook::Instance().AttachToWindow(hWnd);
         OsdOverlay::Instance().AttachToGameWindow(hWnd);
-        OsdOverlay::Instance().ShowNotification("Mod aktywny (DX12)");
+        OsdOverlay::Instance().ShowNotification("Active (DX12)");
     }
 }
 

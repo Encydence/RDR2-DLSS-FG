@@ -9,9 +9,9 @@
 
 namespace rdr2mod {
 
-// Apple "Liquid Glass" styled click-through Win32 per-pixel alpha OSD overlay (GDI+ + UpdateLayeredWindow).
-// Renders in the top-right corner, auto-scales smoothly with game resolution (up to 4K+),
-// fades in/out smoothly on mode changes (F9-F12), and can be pinned/unpinned with F8.
+// Minimalist monochrome click-through Win32 per-pixel alpha OSD overlay (GDI+ + UpdateLayeredWindow).
+// Renders in the top-right corner, auto-scales smoothly with game resolution (1080p -> 4K+),
+// fades in/out cleanly on mode changes (F9-F12), and can be pinned/unpinned with F8.
 class OsdOverlay {
 public:
     static OsdOverlay& Instance();
@@ -19,7 +19,7 @@ public:
     void AttachToGameWindow(HWND gameHwnd);
     void Shutdown();
 
-    void ShowNotification(const std::string& message, uint32_t durationMs = 4200);
+    void ShowNotification(const std::string& message, uint32_t durationMs = 3800);
     void TogglePinned();
     void SetPinned(bool pinned);
     bool IsPinned() const { return pinned_.load(); }
@@ -29,7 +29,7 @@ private:
     ~OsdOverlay();
 
     void ThreadMain();
-    void RenderLiquidGlassToLayeredWindow(HWND hwnd, int x, int y, int width, int height, BYTE globalAlpha);
+    void RenderMonochromeCard(HWND hwnd, int x, int y, int width, int height, BYTE globalAlpha);
     static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
 
     std::mutex mutex_;

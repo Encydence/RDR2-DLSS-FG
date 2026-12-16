@@ -19,10 +19,10 @@ namespace rdr2mod {
 
 namespace {
 
-constexpr wchar_t kOverlayClassName[] = L"RDR2_DLSSG_Reflex2_LiquidGlass_OSD";
-constexpr int kBaseCardWidth   = 410;
-constexpr int kBaseCardHeight  = 134;
-constexpr int kBaseShadowPad   = 14;
+constexpr wchar_t kOverlayClassName[] = L"RDR2_DLSSG_Reflex2_Minimal_OSD";
+constexpr int kBaseCardWidth    = 360;
+constexpr int kBaseCardHeight   = 118;
+constexpr int kBaseShadowPad    = 10;
 constexpr int kBaseScreenMargin = 20;
 
 int ScalePx(float basePx, float scale) {
@@ -51,69 +51,55 @@ void AddRoundedRect(Gdiplus::GraphicsPath& path, float x, float y, float w, floa
     path.CloseFigure();
 }
 
-void DrawGlassPill(
+void DrawMonochromeBadge(
     Gdiplus::Graphics& g,
     const Gdiplus::Font& font,
     const std::wstring& text,
     float rightEdgeX,
     float centerY,
     float scale,
-    Gdiplus::Color fillTop,
-    Gdiplus::Color fillBottom,
-    Gdiplus::Color borderColor,
-    Gdiplus::Color dotColor,
-    Gdiplus::Color textColor) {
+    bool active) {
     Gdiplus::RectF textBounds{};
     g.MeasureString(text.c_str(), -1, &font, Gdiplus::PointF(0.0f, 0.0f), &textBounds);
 
-    const float padH = ScaleF(11.0f, scale);
-    const float dotSize = ScaleF(6.5f, scale);
-    const float dotGap = ScaleF(6.5f, scale);
-    const float pillH = ScaleF(24.0f, scale);
-    const float pillW = std::max(ScaleF(64.0f, scale), textBounds.Width + padH * 2.0f + dotSize + dotGap);
-    const float pillX = rightEdgeX - pillW;
-    const float pillY = centerY - pillH * 0.5f;
+    const float padH = ScaleF(9.0f, scale);
+    const float dotSize = ScaleF(5.5f, scale);
+    const float dotGap = ScaleF(6.0f, scale);
+    const float badgeH = ScaleF(22.0f, scale);
+    const float badgeW = std::max(ScaleF(52.0f, scale), textBounds.Width + padH * 2.0f + dotSize + dotGap);
+    const float badgeX = rightEdgeX - badgeW;
+    const float badgeY = centerY - badgeH * 0.5f;
 
-    Gdiplus::GraphicsPath pillPath;
-    AddRoundedRect(pillPath, pillX, pillY, pillW, pillH, pillH * 0.5f);
+    Gdiplus::GraphicsPath path;
+    AddRoundedRect(path, badgeX, badgeY, badgeW, badgeH, ScaleF(6.0f, scale));
 
-    Gdiplus::LinearGradientBrush pillFill(
-        Gdiplus::PointF(pillX, pillY),
-        Gdiplus::PointF(pillX, pillY + pillH),
-        fillTop,
-        fillBottom);
-    g.FillPath(&pillFill, &pillPath);
+    const Gdiplus::Color bgColor = active ? Gdiplus::Color(28, 255, 255, 255) : Gdiplus::Color(12, 255, 255, 255);
+    const Gdiplus::Color borderColor = active ? Gdiplus::Color(70, 255, 255, 255) : Gdiplus::Color(28, 255, 255, 255);
+    const Gdiplus::Color textColor = active ? Gdiplus::Color(248, 250, 250, 252) : Gdiplus::Color(150, 180, 180, 188);
 
-    // Subtle top specular highlight inside the pill
-    Gdiplus::GraphicsState st = g.Save();
-    g.SetClip(&pillPath);
-    Gdiplus::LinearGradientBrush pillGloss(
-        Gdiplus::PointF(pillX, pillY),
-        Gdiplus::PointF(pillX, pillY + pillH * 0.55f),
-        Gdiplus::Color(48, 255, 255, 255),
-        Gdiplus::Color(0, 255, 255, 255));
-    g.FillRectangle(&pillGloss, pillX, pillY, pillW, pillH * 0.55f);
-    g.Restore(st);
+    Gdiplus::SolidBrush fillBrush(bgColor);
+    g.FillPath(&fillBrush, &path);
 
-    Gdiplus::Pen pillBorder(borderColor, std::max(1.0f, ScaleF(1.1f, scale)));
-    g.DrawPath(&pillBorder, &pillPath);
+    Gdiplus::Pen borderPen(borderColor, std::max(1.0f, ScaleF(1.0f, scale)));
+    g.DrawPath(&borderPen, &path);
 
-    // Glowing status dot
-    const float dotX = pillX + padH;
+    // Status indicator dot: solid crisp white when active, subtle hollow ring when inactive
+    const float dotX = badgeX + padH;
     const float dotY = centerY - dotSize * 0.5f;
-    Gdiplus::SolidBrush glowBrush(Gdiplus::Color(80, dotColor.GetR(), dotColor.GetG(), dotColor.GetB()));
-    g.FillEllipse(&glowBrush, dotX - ScaleF(2.0f, scale), dotY - ScaleF(2.0f, scale),
-                  dotSize + ScaleF(4.0f, scale), dotSize + ScaleF(4.0f, scale));
-    Gdiplus::SolidBrush dotBrush(dotColor);
-    g.FillEllipse(&dotBrush, dotX, dotY, dotSize, dotSize);
+    if (active) {
+        Gdiplus::SolidBrush dotBrush(Gdiplus::Color(250, 255, 255, 255));
+        g.FillEllipse(&dotBrush, dotX, dotY, dotSize, dotSize);
+    } else {
+        Gdiplus::Pen dotPen(Gdiplus::Color(125, 180, 180, 188), std::max(1.0f, ScaleF(1.1f, scale)));
+        g.DrawEllipse(&dotPen, dotX, dotY, dotSize, dotSize);
+    }
 
-    // Pill label text
     Gdiplus::SolidBrush txtBrush(textColor);
     Gdiplus::StringFormat fmt;
     fmt.SetAlignment(Gdiplus::StringAlignmentNear);
     fmt.SetLineAlignment(Gdiplus::StringAlignmentCenter);
     fmt.SetFormatFlags(Gdiplus::StringFormatFlagsNoWrap);
-    Gdiplus::RectF txtRect(dotX + dotSize + dotGap - ScaleF(1.0f, scale), pillY, pillW - padH - dotSize - dotGap, pillH);
+    Gdiplus::RectF txtRect(dotX + dotSize + dotGap - ScaleF(1.0f, scale), badgeY, badgeW - padH - dotSize - dotGap, badgeH);
     g.DrawString(text.c_str(), -1, &font, txtRect, &fmt, &txtBrush);
 }
 
@@ -130,7 +116,6 @@ OsdOverlay::~OsdOverlay() {
 
 void OsdOverlay::AttachToGameWindow(HWND gameHwnd) {
     gameHwnd_.store(gameHwnd);
-    // Restore persisted pin preference from RDR2_DLSSG_Reflex2.ini
     pinned_.store(ConfigManager::Instance().GetSnapshot().osdPinned);
     if (!running_.exchange(true)) {
         uiThread_ = std::thread(&OsdOverlay::ThreadMain, this);
@@ -163,7 +148,7 @@ void OsdOverlay::ShowNotification(const std::string& message, uint32_t durationM
 void OsdOverlay::TogglePinned() {
     const bool nowPinned = !pinned_.load();
     pinned_.store(nowPinned);
-    ShowNotification(nowPinned ? "Przypieto panel" : "Auto-ukrywanie", 2400);
+    ShowNotification(nowPinned ? "Pinned" : "Auto-hide", 2200);
 }
 
 void OsdOverlay::SetPinned(bool pinned) {
@@ -178,7 +163,7 @@ LRESULT CALLBACK OsdOverlay::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
     return DefWindowProcW(hwnd, msg, wParam, lParam);
 }
 
-void OsdOverlay::RenderLiquidGlassToLayeredWindow(HWND hwnd, int x, int y, int width, int height, BYTE globalAlpha) {
+void OsdOverlay::RenderMonochromeCard(HWND hwnd, int x, int y, int width, int height, BYTE globalAlpha) {
     if (!hwnd || width <= 0 || height <= 0) {
         return;
     }
@@ -189,7 +174,7 @@ void OsdOverlay::RenderLiquidGlassToLayeredWindow(HWND hwnd, int x, int y, int w
     BITMAPINFO bmi{};
     bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
     bmi.bmiHeader.biWidth = width;
-    bmi.bmiHeader.biHeight = -height; // Top-down DIB
+    bmi.bmiHeader.biHeight = -height;
     bmi.bmiHeader.biPlanes = 1;
     bmi.bmiHeader.biBitCount = 32;
     bmi.bmiHeader.biCompression = BI_RGB;
@@ -209,85 +194,44 @@ void OsdOverlay::RenderLiquidGlassToLayeredWindow(HWND hwnd, int x, int y, int w
         g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
         g.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAliasGridFit);
         g.SetCompositingQuality(Gdiplus::CompositingQualityHighQuality);
-        g.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
         g.Clear(Gdiplus::Color(0, 0, 0, 0));
 
         const float s = uiScale_.load();
-        const float shadowPad = ScaleF(static_cast<float>(kBaseShadowPad), s);
-        const float cardX = shadowPad;
-        const float cardY = shadowPad * 0.65f;
-        const float cardW = static_cast<float>(width) - shadowPad * 2.0f;
-        const float cardH = static_cast<float>(height) - shadowPad * 2.0f;
-        const float radius = ScaleF(22.0f, s);
+        const float pad = ScaleF(static_cast<float>(kBaseShadowPad), s);
+        const float cardX = pad;
+        const float cardY = pad * 0.6f;
+        const float cardW = static_cast<float>(width) - pad * 2.0f;
+        const float cardH = static_cast<float>(height) - pad * 2.0f;
+        const float radius = ScaleF(10.0f, s);
 
-        // 1. Soft multi-pass ambient drop shadow (floating glass depth)
-        for (int i = 4; i >= 1; --i) {
-            const float spread = ScaleF(static_cast<float>(i) * 2.4f, s);
-            const float yOff = ScaleF(static_cast<float>(i) * 1.4f, s);
+        // Subtle soft shadow
+        for (int i = 2; i >= 1; --i) {
+            const float spread = ScaleF(static_cast<float>(i) * 2.2f, s);
+            const float yOff = ScaleF(static_cast<float>(i) * 1.5f, s);
             Gdiplus::GraphicsPath shadowPath;
-            AddRoundedRect(shadowPath, cardX - spread * 0.5f, cardY + yOff, cardW + spread, cardH + spread * 0.35f, radius + spread * 0.4f);
-            const BYTE alpha = static_cast<BYTE>(28 - i * 5);
-            Gdiplus::SolidBrush sb(Gdiplus::Color(alpha, 4, 8, 16));
+            AddRoundedRect(shadowPath, cardX - spread * 0.5f, cardY + yOff, cardW + spread, cardH + spread * 0.25f, radius + spread * 0.3f);
+            Gdiplus::SolidBrush sb(Gdiplus::Color(static_cast<BYTE>(28 - i * 8), 0, 0, 0));
             g.FillPath(&sb, &shadowPath);
         }
 
-        // 2. Main Apple Liquid Glass card shape
+        // Clean matte charcoal card
         Gdiplus::GraphicsPath cardPath;
         AddRoundedRect(cardPath, cardX, cardY, cardW, cardH, radius);
 
-        // Translucent frosted obsidian/glass gradient body
-        Gdiplus::LinearGradientBrush bodyBrush(
-            Gdiplus::PointF(cardX, cardY),
-            Gdiplus::PointF(cardX, cardY + cardH),
-            Gdiplus::Color(178, 32, 39, 54),
-            Gdiplus::Color(204, 15, 19, 28));
+        Gdiplus::SolidBrush bodyBrush(Gdiplus::Color(218, 13, 13, 15));
         g.FillPath(&bodyBrush, &cardPath);
 
-        // 3. Liquid Glass specular refraction layers (clipped to card)
-        Gdiplus::GraphicsState clipState = g.Save();
-        g.SetClip(&cardPath);
+        // Crisp 1px monochrome hairline border
+        Gdiplus::Pen borderPen(Gdiplus::Color(44, 255, 255, 255), std::max(1.0f, ScaleF(1.0f, s)));
+        g.DrawPath(&borderPen, &cardPath);
 
-        // Upper liquid-glass sheen
-        Gdiplus::LinearGradientBrush topSheen(
-            Gdiplus::PointF(cardX, cardY),
-            Gdiplus::PointF(cardX, cardY + cardH * 0.46f),
-            Gdiplus::Color(58, 255, 255, 255),
-            Gdiplus::Color(0, 255, 255, 255));
-        g.FillRectangle(&topSheen, cardX, cardY, cardW, cardH * 0.46f);
-
-        // Subtle cool-blue ambient refraction glow near bottom-right rim
-        Gdiplus::LinearGradientBrush bottomTint(
-            Gdiplus::PointF(cardX, cardY + cardH * 0.65f),
-            Gdiplus::PointF(cardX + cardW, cardY + cardH),
-            Gdiplus::Color(0, 96, 165, 250),
-            Gdiplus::Color(32, 125, 211, 252));
-        g.FillRectangle(&bottomTint, cardX, cardY + cardH * 0.65f, cardW, cardH * 0.35f);
-
-        // Inner micro-refraction rim (1px inset)
-        Gdiplus::GraphicsPath innerRimPath;
-        const float inset = std::max(1.2f, ScaleF(1.4f, s));
-        AddRoundedRect(innerRimPath, cardX + inset, cardY + inset, cardW - inset * 2.0f, cardH - inset * 2.0f, std::max(4.0f, radius - inset));
-        Gdiplus::Pen innerRimPen(Gdiplus::Color(34, 255, 255, 255), std::max(1.0f, ScaleF(1.0f, s)));
-        g.DrawPath(&innerRimPen, &innerRimPath);
-
-        g.Restore(clipState);
-
-        // 4. Crisp luminous outer Liquid Glass border (bright specular top -> soft icy bottom)
-        Gdiplus::LinearGradientBrush rimGrad(
-            Gdiplus::PointF(cardX, cardY),
-            Gdiplus::PointF(cardX, cardY + cardH),
-            Gdiplus::Color(168, 255, 255, 255),
-            Gdiplus::Color(62, 186, 218, 255));
-        Gdiplus::Pen outerBorder(&rimGrad, std::max(1.2f, ScaleF(1.35f, s)));
-        g.DrawPath(&outerBorder, &cardPath);
-
-        // 5. Typography setup (Segoe UI Variable / Segoe UI)
+        // Typography
         Gdiplus::FontFamily fontFamily(L"Segoe UI");
-        Gdiplus::Font fontTitle(&fontFamily, ScaleF(13.0f, s), Gdiplus::FontStyleBold, Gdiplus::UnitPoint);
-        Gdiplus::Font fontToast(&fontFamily, ScaleF(10.5f, s), Gdiplus::FontStyleRegular, Gdiplus::UnitPoint);
-        Gdiplus::Font fontLabel(&fontFamily, ScaleF(11.5f, s), Gdiplus::FontStyleRegular, Gdiplus::UnitPoint);
-        Gdiplus::Font fontPill(&fontFamily, ScaleF(10.2f, s), Gdiplus::FontStyleBold, Gdiplus::UnitPoint);
-        Gdiplus::Font fontFoot(&fontFamily, ScaleF(8.6f, s), Gdiplus::FontStyleRegular, Gdiplus::UnitPoint);
+        Gdiplus::Font fontTitle(&fontFamily, ScaleF(10.5f, s), Gdiplus::FontStyleBold, Gdiplus::UnitPoint);
+        Gdiplus::Font fontToast(&fontFamily, ScaleF(9.5f, s), Gdiplus::FontStyleRegular, Gdiplus::UnitPoint);
+        Gdiplus::Font fontLabel(&fontFamily, ScaleF(10.2f, s), Gdiplus::FontStyleRegular, Gdiplus::UnitPoint);
+        Gdiplus::Font fontBadge(&fontFamily, ScaleF(9.2f, s), Gdiplus::FontStyleBold, Gdiplus::UnitPoint);
+        Gdiplus::Font fontFoot(&fontFamily, ScaleF(8.0f, s), Gdiplus::FontStyleRegular, Gdiplus::UnitPoint);
 
         const ModConfig cfg = ConfigManager::Instance().GetSnapshot();
         const StreamlineRuntimeStatus slStatus = StreamlineBridge::Instance().GetStatus();
@@ -299,11 +243,10 @@ void OsdOverlay::RenderLiquidGlassToLayeredWindow(HWND hwnd, int x, int y, int w
             bannerMsg = lastBannerText_;
         }
 
-        const float padX = ScaleF(18.0f, s);
+        const float padX = ScaleF(15.0f, s);
         const float leftX = cardX + padX;
         const float rightX = cardX + cardW - padX;
 
-        // Header row: Brand title left, subtle action toast right
         Gdiplus::StringFormat fmtLeft;
         fmtLeft.SetAlignment(Gdiplus::StringAlignmentNear);
         fmtLeft.SetLineAlignment(Gdiplus::StringAlignmentCenter);
@@ -316,122 +259,82 @@ void OsdOverlay::RenderLiquidGlassToLayeredWindow(HWND hwnd, int x, int y, int w
         fmtRight.SetFormatFlags(Gdiplus::StringFormatFlagsNoWrap);
         fmtRight.SetTrimming(Gdiplus::StringTrimmingEllipsisCharacter);
 
-        Gdiplus::SolidBrush titleBrush(Gdiplus::Color(246, 245, 249, 255));
-        Gdiplus::RectF rcTitle(leftX, cardY + ScaleF(11.0f, s), cardW * 0.56f, ScaleF(24.0f, s));
-        g.DrawString(L"RDR2  DLSS-G", -1, &fontTitle, rcTitle, &fmtLeft, &titleBrush);
+        // Header
+        Gdiplus::SolidBrush titleBrush(Gdiplus::Color(242, 244, 244, 248));
+        Gdiplus::RectF rcTitle(leftX, cardY + ScaleF(8.0f, s), cardW * 0.55f, ScaleF(22.0f, s));
+        g.DrawString(L"RDR2  \u00B7  DLSS-G", -1, &fontTitle, rcTitle, &fmtLeft, &titleBrush);
 
         if (!bannerMsg.empty()) {
-            Gdiplus::SolidBrush toastBrush(Gdiplus::Color(195, 198, 224, 255));
+            Gdiplus::SolidBrush toastBrush(Gdiplus::Color(168, 175, 175, 184));
             std::wstring wToast = Utf8ToWide(bannerMsg);
-            Gdiplus::RectF rcToast(cardX + cardW * 0.42f, cardY + ScaleF(11.0f, s), cardW * 0.58f - padX, ScaleF(24.0f, s));
+            Gdiplus::RectF rcToast(cardX + cardW * 0.45f, cardY + ScaleF(8.0f, s), cardW * 0.55f - padX, ScaleF(22.0f, s));
             g.DrawString(wToast.c_str(), -1, &fontToast, rcToast, &fmtRight, &toastBrush);
         }
 
-        // Subtle glass hairline divider
-        const float divY = cardY + ScaleF(40.0f, s);
-        Gdiplus::LinearGradientBrush divGrad(
-            Gdiplus::PointF(leftX, divY),
-            Gdiplus::PointF(rightX, divY),
-            Gdiplus::Color(10, 255, 255, 255),
-            Gdiplus::Color(42, 255, 255, 255));
-        Gdiplus::Pen divPen(&divGrad, std::max(1.0f, ScaleF(1.0f, s)));
+        // Minimal divider
+        const float divY = cardY + ScaleF(34.0f, s);
+        Gdiplus::Pen divPen(Gdiplus::Color(24, 255, 255, 255), std::max(1.0f, ScaleF(1.0f, s)));
         g.DrawLine(&divPen, leftX, divY, rightX, divY);
 
-        Gdiplus::SolidBrush labelBrush(Gdiplus::Color(222, 218, 228, 242));
+        Gdiplus::SolidBrush labelBrush(Gdiplus::Color(185, 185, 185, 194));
 
-        // Row 1: DLSS Frame Generation
-        const float row1Y = cardY + ScaleF(59.0f, s);
-        Gdiplus::RectF rcLbl1(leftX, row1Y - ScaleF(12.0f, s), ScaleF(170.0f, s), ScaleF(24.0f, s));
+        // Row 1: Frame Generation
+        const float row1Y = cardY + ScaleF(52.0f, s);
+        Gdiplus::RectF rcLbl1(leftX, row1Y - ScaleF(11.0f, s), ScaleF(150.0f, s), ScaleF(22.0f, s));
         g.DrawString(L"Frame Generation", -1, &fontLabel, rcLbl1, &fmtLeft, &labelBrush);
 
         if (cfg.dlssgMode == DLSSGModeSetting::Off) {
-            DrawGlassPill(
-                g, fontPill, L"OFF", rightX, row1Y, s,
-                Gdiplus::Color(68, 244, 63, 94), Gdiplus::Color(44, 190, 18, 60),
-                Gdiplus::Color(145, 253, 164, 175), Gdiplus::Color(255, 251, 113, 133),
-                Gdiplus::Color(250, 255, 232, 236));
+            DrawMonochromeBadge(g, fontBadge, L"OFF", rightX, row1Y, s, false);
         } else if (!slStatus.dlssgSupported) {
-            DrawGlassPill(
-                g, fontPill, L"UNSUPPORTED", rightX, row1Y, s,
-                Gdiplus::Color(70, 245, 158, 11), Gdiplus::Color(44, 180, 83, 9),
-                Gdiplus::Color(145, 253, 224, 71), Gdiplus::Color(255, 251, 191, 36),
-                Gdiplus::Color(250, 255, 247, 220));
+            DrawMonochromeBadge(g, fontBadge, L"UNSUPPORTED", rightX, row1Y, s, false);
         } else {
-            wchar_t pillBuf[48]{};
+            wchar_t badgeBuf[48]{};
             if (cfg.dlssgMode == DLSSGModeSetting::Dynamic) {
-                swprintf_s(pillBuf, L"ON  Dynamic");
+                swprintf_s(badgeBuf, L"ON  Dynamic");
             } else {
-                swprintf_s(pillBuf, L"ON  %u\u00D7", cfg.numFramesToGenerate + 1u);
+                swprintf_s(badgeBuf, L"ON  %u\u00D7", cfg.numFramesToGenerate + 1u);
             }
             if (slStatus.dlssgCurrentlyActive) {
-                DrawGlassPill(
-                    g, fontPill, pillBuf, rightX, row1Y, s,
-                    Gdiplus::Color(76, 16, 185, 129), Gdiplus::Color(48, 5, 150, 105),
-                    Gdiplus::Color(165, 110, 231, 183), Gdiplus::Color(255, 74, 222, 128),
-                    Gdiplus::Color(252, 236, 253, 245));
+                DrawMonochromeBadge(g, fontBadge, badgeBuf, rightX, row1Y, s, true);
             } else {
-                std::wstring waitTxt = ngxCaptured ? (std::wstring(pillBuf) + L"  Standby") : L"Czeka na DLSS";
-                DrawGlassPill(
-                    g, fontPill, waitTxt, rightX, row1Y, s,
-                    Gdiplus::Color(68, 245, 158, 11), Gdiplus::Color(44, 217, 119, 6),
-                    Gdiplus::Color(145, 252, 211, 77), Gdiplus::Color(255, 250, 204, 21),
-                    Gdiplus::Color(250, 255, 248, 220));
+                std::wstring waitTxt = ngxCaptured ? (std::wstring(badgeBuf) + L"  Standby") : L"Waiting for DLSS";
+                DrawMonochromeBadge(g, fontBadge, waitTxt, rightX, row1Y, s, false);
             }
         }
 
-        // Row 2: NVIDIA Reflex / Reflex 2
-        const float row2Y = cardY + ScaleF(91.0f, s);
-        Gdiplus::RectF rcLbl2(leftX, row2Y - ScaleF(12.0f, s), ScaleF(170.0f, s), ScaleF(24.0f, s));
+        // Row 2: NVIDIA Reflex
+        const float row2Y = cardY + ScaleF(81.0f, s);
+        Gdiplus::RectF rcLbl2(leftX, row2Y - ScaleF(11.0f, s), ScaleF(150.0f, s), ScaleF(22.0f, s));
         g.DrawString(L"NVIDIA Reflex", -1, &fontLabel, rcLbl2, &fmtLeft, &labelBrush);
 
         switch (cfg.reflexMode) {
             case ReflexModeSetting::Off: {
                 std::wstring txt = slStatus.dlssgCurrentlyActive ? L"Auto (FG)" : L"OFF";
-                DrawGlassPill(
-                    g, fontPill, txt, rightX, row2Y, s,
-                    Gdiplus::Color(58, 148, 163, 184), Gdiplus::Color(36, 100, 116, 139),
-                    Gdiplus::Color(120, 203, 213, 225), Gdiplus::Color(235, 148, 163, 184),
-                    Gdiplus::Color(240, 226, 232, 240));
+                DrawMonochromeBadge(g, fontBadge, txt, rightX, row2Y, s, slStatus.dlssgCurrentlyActive);
                 break;
             }
             case ReflexModeSetting::LowLatency:
-                DrawGlassPill(
-                    g, fontPill, L"Reflex 1", rightX, row2Y, s,
-                    Gdiplus::Color(70, 20, 184, 166), Gdiplus::Color(46, 13, 148, 136),
-                    Gdiplus::Color(155, 94, 234, 212), Gdiplus::Color(255, 45, 212, 191),
-                    Gdiplus::Color(252, 240, 253, 250));
+                DrawMonochromeBadge(g, fontBadge, L"Reflex 1", rightX, row2Y, s, true);
                 break;
             case ReflexModeSetting::LowLatencyWithBoost:
-                DrawGlassPill(
-                    g, fontPill, L"Reflex 1 + Boost", rightX, row2Y, s,
-                    Gdiplus::Color(76, 16, 185, 129), Gdiplus::Color(48, 5, 150, 105),
-                    Gdiplus::Color(165, 110, 231, 183), Gdiplus::Color(255, 74, 222, 128),
-                    Gdiplus::Color(252, 236, 253, 245));
+                DrawMonochromeBadge(g, fontBadge, L"Reflex 1 + Boost", rightX, row2Y, s, true);
                 break;
             case ReflexModeSetting::Reflex2FrameWarp:
                 if (slStatus.latewarpCurrentlyActive) {
-                    DrawGlassPill(
-                        g, fontPill, L"Reflex 2 Warp", rightX, row2Y, s,
-                        Gdiplus::Color(86, 14, 165, 233), Gdiplus::Color(54, 2, 132, 199),
-                        Gdiplus::Color(180, 125, 211, 252), Gdiplus::Color(255, 56, 189, 248),
-                        Gdiplus::Color(252, 240, 249, 255));
+                    DrawMonochromeBadge(g, fontBadge, L"Reflex 2 Warp", rightX, row2Y, s, true);
                 } else {
-                    std::wstring txt = slStatus.latewarpSupported ? L"Reflex 2 (Standby)" : L"R1 + Boost (brak R2)";
-                    DrawGlassPill(
-                        g, fontPill, txt, rightX, row2Y, s,
-                        Gdiplus::Color(68, 56, 189, 248), Gdiplus::Color(42, 3, 105, 161),
-                        Gdiplus::Color(138, 125, 211, 252), Gdiplus::Color(255, 125, 211, 252),
-                        Gdiplus::Color(246, 224, 242, 254));
+                    std::wstring txt = slStatus.latewarpSupported ? L"Reflex 2  Standby" : L"R1 + Boost";
+                    DrawMonochromeBadge(g, fontBadge, txt, rightX, row2Y, s, true);
                 }
                 break;
         }
 
-        // Subtle Footer Hints
-        Gdiplus::SolidBrush footBrush(Gdiplus::Color(152, 210, 222, 238));
+        // Clean compact footer
+        Gdiplus::SolidBrush footBrush(Gdiplus::Color(125, 165, 165, 174));
         const wchar_t* footer = pinned_.load()
-                                    ? L"F8 Ukryj  \u2022  F9 FG  \u2022  F10 2\u00D7\u20136\u00D7  \u2022  F11 Reflex  \u2022  F12 Reload"
-                                    : L"F8 Przypnij  \u2022  F9 FG  \u2022  F10 2\u00D7\u20136\u00D7  \u2022  F11 Reflex  \u2022  F12 Reload";
-        Gdiplus::RectF rcFoot(leftX, cardY + ScaleF(110.0f, s), cardW - padX * 2.0f, ScaleF(18.0f, s));
+                                    ? L"F8 Hide   \u00B7   F9 FG   \u00B7   F10 2\u00D7\u20136\u00D7   \u00B7   F11 Reflex   \u00B7   F12 Reload"
+                                    : L"F8 Pin   \u00B7   F9 FG   \u00B7   F10 2\u00D7\u20136\u00D7   \u00B7   F11 Reflex   \u00B7   F12 Reload";
+        Gdiplus::RectF rcFoot(leftX, cardY + ScaleF(97.0f, s), cardW - padX * 2.0f, ScaleF(16.0f, s));
         g.DrawString(footer, -1, &fontFoot, rcFoot, &fmtLeft, &footBrush);
     }
 
@@ -455,8 +358,7 @@ void OsdOverlay::RenderLiquidGlassToLayeredWindow(HWND hwnd, int x, int y, int w
 void OsdOverlay::ThreadMain() {
     Gdiplus::GdiplusStartupInput gdipInput{};
     ULONG_PTR gdipToken = 0;
-    const bool gdipOk = (Gdiplus::GdiplusStartup(&gdipToken, &gdipInput, nullptr) == Gdiplus::Ok);
-    if (!gdipOk) {
+    if (Gdiplus::GdiplusStartup(&gdipToken, &gdipInput, nullptr) != Gdiplus::Ok) {
         LOG_WARN("GdiplusStartup failed; OSD overlay disabled.");
         running_.store(false);
         return;
@@ -475,7 +377,7 @@ void OsdOverlay::ThreadMain() {
     overlayHwnd_ = CreateWindowExW(
         WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
         kOverlayClassName,
-        L"RDR2_LiquidGlass_OSD",
+        L"RDR2_Minimal_OSD",
         WS_POPUP,
         0,
         0,
@@ -487,13 +389,13 @@ void OsdOverlay::ThreadMain() {
         nullptr);
 
     if (!overlayHwnd_) {
-        LOG_WARN("Failed to create Liquid Glass OSD window (error=%lu).", GetLastError());
+        LOG_WARN("Failed to create OSD window (error=%lu).", GetLastError());
         Gdiplus::GdiplusShutdown(gdipToken);
         running_.store(false);
         return;
     }
 
-    LOG_INFO("Liquid Glass OSD initialized (top-right, auto-scaled, F8 to pin/unpin).");
+    LOG_INFO("Minimal monochrome OSD initialized (top-right, auto-scaled, F8 to pin/unpin).");
 
     bool windowShown = false;
     float currentAlpha = 0.0f;
@@ -529,12 +431,11 @@ void OsdOverlay::ThreadMain() {
 
         const bool wantVisible = gameFocused && (pinned_.load() || now < visibleUntilTick_.load());
 
-        // Smooth Apple-style fade-in (180ms) and fade-out (280ms)
         const float prevAlpha = currentAlpha;
         if (wantVisible) {
-            currentAlpha = std::min(1.0f, currentAlpha + dtSec / 0.18f);
+            currentAlpha = std::min(1.0f, currentAlpha + dtSec / 0.15f);
         } else {
-            currentAlpha = std::max(0.0f, currentAlpha - dtSec / 0.28f);
+            currentAlpha = std::max(0.0f, currentAlpha - dtSec / 0.24f);
         }
 
         const bool alphaAnimating = (std::fabs(currentAlpha - prevAlpha) > 0.001f);
@@ -559,7 +460,7 @@ void OsdOverlay::ThreadMain() {
             const int shadowPad = ScalePx(static_cast<float>(kBaseShadowPad), scale);
 
             const int x = rightEdge - curW - margin + shadowPad;
-            const int y = topEdge + margin - static_cast<int>(shadowPad * 0.65f);
+            const int y = topEdge + margin - static_cast<int>(shadowPad * 0.6f);
 
             const bool sizeChanged = (curW != lastW || curH != lastH);
             const bool needRedraw = !windowShown || sizeChanged || alphaAnimating ||
@@ -567,7 +468,7 @@ void OsdOverlay::ThreadMain() {
 
             if (needRedraw) {
                 const BYTE alphaByte = static_cast<BYTE>(std::clamp(std::lround(currentAlpha * 255.0f), 0L, 255L));
-                RenderLiquidGlassToLayeredWindow(overlayHwnd_, x, y, curW, curH, alphaByte);
+                RenderMonochromeCard(overlayHwnd_, x, y, curW, curH, alphaByte);
                 lastW = curW;
                 lastH = curH;
                 lastContentPaint = now;
@@ -579,7 +480,6 @@ void OsdOverlay::ThreadMain() {
                 windowShown = true;
             }
         } else if (windowShown) {
-            // Fully hide window once faded out so DWM DirectFlip (iFlip=1) is completely undisturbed
             ShowWindow(overlayHwnd_, SW_HIDE);
             windowShown = false;
         }
