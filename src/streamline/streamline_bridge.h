@@ -15,16 +15,27 @@ namespace rdr2mod {
 struct FrameResources {
     ID3D12Resource* depth = nullptr;
     D3D12_RESOURCE_STATES depthState = D3D12_RESOURCE_STATE_COMMON;
+    DXGI_FORMAT depthFormat = DXGI_FORMAT_UNKNOWN;
     uint32_t depthWidth = 0;
     uint32_t depthHeight = 0;
+    uint32_t depthSubrectLeft = 0;
+    uint32_t depthSubrectTop = 0;
 
     ID3D12Resource* motionVectors = nullptr;
     D3D12_RESOURCE_STATES mvecState = D3D12_RESOURCE_STATE_COMMON;
+    DXGI_FORMAT mvecFormat = DXGI_FORMAT_UNKNOWN;
     uint32_t mvecWidth = 0;
     uint32_t mvecHeight = 0;
+    uint32_t mvecSubrectLeft = 0;
+    uint32_t mvecSubrectTop = 0;
+
+    // Active DLSS internal render dimensions (e.g. 2560x1440 for 4K DLSS Quality)
+    uint32_t renderWidth = 0;
+    uint32_t renderHeight = 0;
 
     ID3D12Resource* hudlessColor = nullptr;
     D3D12_RESOURCE_STATES hudlessState = D3D12_RESOURCE_STATE_COMMON;
+    DXGI_FORMAT hudlessFormat = DXGI_FORMAT_UNKNOWN;
     uint32_t hudlessWidth = 0;
     uint32_t hudlessHeight = 0;
 

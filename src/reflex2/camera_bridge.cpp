@@ -271,13 +271,19 @@ void CameraBridge::BuildFrameData(
             }
             prevViewProj_ = liveViewProj;
             hasPrevMatrix_ = true;
-        } else {
-            // Analytical rotational reprojection from sub-frame delta
-            const sl::float4x4 warpedViewToClip = Multiply(deltaRot, viewToClip);
-            clipToPrevClip = Multiply(clipToView, warpedViewToClip);
-            Invert4x4(clipToPrevClip, prevClipToClip);
         }
+        // When no exact RAGE camera matrix is scanned, keep clipToPrevClip = Identity rather than
+        // injecting an uncalibrated mouse-delta matrix: RDR2's motion vectors already include full
+        // camera motion (cameraMotionIncluded = eTrue), and aiming changes FOV + sensitivity.
     }
+
+    // Convert NGX pixel-space MV.Scale to Streamline normalized [-1, 1] UV-space mvecScale:
+    //   NGX:        pixelVelocity = rawMV * ngxMvScale
+    //   Streamline: uvVelocity    = rawMV * slMvecScale  (where uv = pixel / activeRenderSize)
+    const uint32_t mvNormW = res.renderWidth  > 0 ? res.renderWidth  : (res.mvecWidth  > 0 ? res.mvecWidth  : width);
+    const uint32_t mvNormH = res.renderHeight > 0 ? res.renderHeight : (res.mvecHeight > 0 ? res.mvecHeight : height);
+    const float slMvScaleX = (mvNormW > 0) ? (res.mvScaleX / static_cast<float>(mvNormW)) : res.mvScaleX;
+    const float slMvScaleY = (mvNormH > 0) ? (res.mvScaleY / static_cast<float>(mvNormH)) : res.mvScaleY;
 
     outConstants = sl::Constants{};
     outConstants.cameraViewToClip = viewToClip;
@@ -287,7 +293,7 @@ void CameraBridge::BuildFrameData(
     outConstants.prevClipToClip = prevClipToClip;
 
     outConstants.jitterOffset = {res.jitterX, res.jitterY};
-    outConstants.mvecScale = {res.mvScaleX, res.mvScaleY};
+    outConstants.mvecScale = {slMvScaleX, slMvScaleY};
     outConstants.cameraNear = cfg.nearPlane;
     outConstants.cameraFar = cfg.farPlane;
     outConstants.cameraFOV = fovYRad;

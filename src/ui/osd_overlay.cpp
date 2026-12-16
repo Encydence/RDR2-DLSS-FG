@@ -4,6 +4,8 @@
 #include "hooks/ngx_interceptor.h"
 #include "streamline/streamline_bridge.h"
 
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cwchar>
 
@@ -12,9 +14,13 @@ namespace rdr2mod {
 namespace {
 
 constexpr wchar_t kOverlayClassName[] = L"RDR2_DLSSG_Reflex2_OSD_Class";
-constexpr int kOverlayWidth  = 430;
-constexpr int kOverlayHeight = 114;
-constexpr int kOverlayMargin = 18;
+constexpr int kBaseOverlayWidth  = 450;
+constexpr int kBaseOverlayHeight = 118;
+constexpr int kBaseOverlayMargin = 20;
+
+int ScalePx(int basePx, float scale) {
+    return static_cast<int>(std::lround(static_cast<float>(basePx) * scale));
+}
 
 std::wstring Utf8ToWide(const std::string& s) {
     if (s.empty()) return {};
@@ -92,6 +98,8 @@ LRESULT CALLBACK OsdOverlay::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
 }
 
 void OsdOverlay::PaintOverlay(HDC hdc, int width, int height) {
+    const float s = uiScale_.load();
+
     // Double-buffered GDI render for flicker-free text
     HDC memDC = CreateCompatibleDC(hdc);
     HBITMAP memBmp = CreateCompatibleBitmap(hdc, width, height);
@@ -99,20 +107,20 @@ void OsdOverlay::PaintOverlay(HDC hdc, int width, int height) {
 
     // Background card
     HBRUSH bgBrush = CreateSolidBrush(RGB(16, 20, 28));
-    HPEN borderPen = CreatePen(PS_SOLID, 2, RGB(58, 130, 246));
+    HPEN borderPen = CreatePen(PS_SOLID, std::max(2, ScalePx(2, s)), RGB(58, 130, 246));
     HGDIOBJ oldBrush = SelectObject(memDC, bgBrush);
     HGDIOBJ oldPen = SelectObject(memDC, borderPen);
     Rectangle(memDC, 0, 0, width, height);
 
     SetBkMode(memDC, TRANSPARENT);
 
-    HFONT fontTitle = CreateFontW(17, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
+    HFONT fontTitle = CreateFontW(ScalePx(18, s), 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
                                   DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
                                   CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
-    HFONT fontBody = CreateFontW(16, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
+    HFONT fontBody = CreateFontW(ScalePx(17, s), 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
                                  DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
                                  CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
-    HFONT fontSmall = CreateFontW(13, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+    HFONT fontSmall = CreateFontW(ScalePx(13, s), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
                                   DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
                                   CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
 
@@ -126,6 +134,9 @@ void OsdOverlay::PaintOverlay(HDC hdc, int width, int height) {
         bannerMsg = lastBannerText_;
     }
 
+    const int padX = ScalePx(14, s);
+    const int colSplitX = ScalePx(162, s);
+
     // Header
     HGDIOBJ oldFont = SelectObject(memDC, fontTitle);
     SetTextColor(memDC, RGB(230, 238, 250));
@@ -133,7 +144,7 @@ void OsdOverlay::PaintOverlay(HDC hdc, int width, int height) {
     if (!bannerMsg.empty()) {
         header += L"  |  " + Utf8ToWide(bannerMsg);
     }
-    RECT rcHeader{12, 8, width - 12, 30};
+    RECT rcHeader{padX, ScalePx(8, s), width - padX, ScalePx(32, s)};
     DrawTextW(memDC, header.c_str(), -1, &rcHeader, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 
     // Line 1: DLSS Frame Generation status
@@ -169,11 +180,11 @@ void OsdOverlay::PaintOverlay(HDC hdc, int width, int height) {
     }
 
     SetTextColor(memDC, RGB(175, 188, 205));
-    RECT rcFgLbl{12, 34, 155, 56};
+    RECT rcFgLbl{padX, ScalePx(35, s), colSplitX, ScalePx(59, s)};
     DrawTextW(memDC, fgLabel.c_str(), -1, &rcFgLbl, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
     SetTextColor(memDC, fgColor);
-    RECT rcFgVal{150, 34, width - 12, 56};
-    DrawTextW(memDC, fgVal.c_str(), -1, &rcFgVal, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    RECT rcFgVal{colSplitX, ScalePx(35, s), width - padX, ScalePx(59, s)};
+    DrawTextW(memDC, fgVal.c_str(), -1, &rcFgVal, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 
     // Line 2: Reflex / Reflex 2 status
     std::wstring rfLabel = L"Reflex Mode: ";
@@ -198,7 +209,7 @@ void OsdOverlay::PaintOverlay(HDC hdc, int width, int height) {
                 rfVal = L"Reflex 2 Frame Warp  [ACTIVE]";
                 rfColor = RGB(56, 189, 248); // cyan
             } else if (!slStatus.latewarpSupported) {
-                rfVal = L"Reflex 2 (brak wsparcia -> Reflex 1+Boost)";
+                rfVal = L"Reflex 2 (nieaktywny -> Reflex 1+Boost)";
                 rfColor = RGB(250, 204, 21);
             } else if (slStatus.dlssgCurrentlyActive && cfg.coexistencePolicy == CoexistencePolicy::PreferFrameGen) {
                 rfVal = L"Reflex 2 (wstrzymany przez FG -> R1+Boost)";
@@ -211,20 +222,20 @@ void OsdOverlay::PaintOverlay(HDC hdc, int width, int height) {
     }
 
     SetTextColor(memDC, RGB(175, 188, 205));
-    RECT rcRfLbl{12, 58, 155, 80};
+    RECT rcRfLbl{padX, ScalePx(61, s), colSplitX, ScalePx(85, s)};
     DrawTextW(memDC, rfLabel.c_str(), -1, &rcRfLbl, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
     SetTextColor(memDC, rfColor);
-    RECT rcRfVal{150, 58, width - 12, 80};
-    DrawTextW(memDC, rfVal.c_str(), -1, &rcRfVal, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    RECT rcRfVal{colSplitX, ScalePx(61, s), width - padX, ScalePx(85, s)};
+    DrawTextW(memDC, rfVal.c_str(), -1, &rcRfVal, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 
     // Footer: Hotkeys hint
     SelectObject(memDC, fontSmall);
     SetTextColor(memDC, RGB(130, 145, 165));
     const wchar_t* footer = pinned_.load()
-                                ? L"[F8] Ukryj OSD   [F9] DLSS-G   [F10] 2x-4x   [F11] Reflex   [F12] Reload"
-                                : L"[F8] Przypnij    [F9] DLSS-G   [F10] 2x-4x   [F11] Reflex   [F12] Reload";
-    RECT rcFoot{12, 86, width - 12, 106};
-    DrawTextW(memDC, footer, -1, &rcFoot, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                                ? L"[F8] Ukryj OSD   [F9] DLSS-G   [F10] 2x-6x   [F11] Reflex   [F12] Reload"
+                                : L"[F8] Przypnij    [F9] DLSS-G   [F10] 2x-6x   [F11] Reflex   [F12] Reload";
+    RECT rcFoot{padX, ScalePx(90, s), width - padX, ScalePx(112, s)};
+    DrawTextW(memDC, footer, -1, &rcFoot, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 
     BitBlt(hdc, 0, 0, width, height, memDC, 0, 0, SRCCOPY);
 
@@ -255,10 +266,10 @@ void OsdOverlay::ThreadMain() {
         kOverlayClassName,
         L"RDR2_DLSSG_OSD",
         WS_POPUP,
-        kOverlayMargin,
-        kOverlayMargin,
-        kOverlayWidth,
-        kOverlayHeight,
+        kBaseOverlayMargin,
+        kBaseOverlayMargin,
+        kBaseOverlayWidth,
+        kBaseOverlayHeight,
         nullptr,
         nullptr,
         wc.hInstance,
@@ -271,10 +282,12 @@ void OsdOverlay::ThreadMain() {
     }
 
     SetLayeredWindowAttributes(overlayHwnd_, 0, 228, LWA_ALPHA);
-    LOG_INFO("In-game OSD status overlay initialized (F8 to pin/unpin).");
+    LOG_INFO("In-game OSD status overlay initialized (top-right, auto-scaled, F8 to pin/unpin).");
 
     bool currentlyShown = false;
     uint64_t lastRepaintTick = 0;
+    int lastW = kBaseOverlayWidth;
+    int lastH = kBaseOverlayHeight;
 
     while (running_.load()) {
         MSG msg{};
@@ -302,20 +315,37 @@ void OsdOverlay::ThreadMain() {
 
         if (wantVisible) {
             RECT gameRect{};
-            int x = kOverlayMargin;
-            int y = kOverlayMargin;
+            int gameH = 1080;
+            int rightEdge = GetSystemMetrics(SM_CXSCREEN);
+            int topEdge = 0;
             if (targetHwnd && GetWindowRect(targetHwnd, &gameRect)) {
-                x = gameRect.left + kOverlayMargin;
-                y = gameRect.top + kOverlayMargin;
+                gameH = std::max(480L, gameRect.bottom - gameRect.top);
+                rightEdge = gameRect.right;
+                topEdge = gameRect.top;
             }
 
-            if (!currentlyShown) {
-                SetWindowPos(overlayHwnd_, HWND_TOPMOST, x, y, kOverlayWidth, kOverlayHeight,
-                             SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            // Auto-scale cleanly with game height (1.0x @ 1080p, 1.33x @ 1440p, 2.0x @ 4K 2160p)
+            const float scale = std::clamp(static_cast<float>(gameH) / 1080.0f, 1.0f, 2.5f);
+            uiScale_.store(scale);
+
+            const int curW = ScalePx(kBaseOverlayWidth, scale);
+            const int curH = ScalePx(kBaseOverlayHeight, scale);
+            const int margin = ScalePx(kBaseOverlayMargin, scale);
+
+            // Top-right corner of the game window
+            const int x = rightEdge - curW - margin;
+            const int y = topEdge + margin;
+
+            const bool sizeChanged = (curW != lastW || curH != lastH);
+            if (!currentlyShown || sizeChanged) {
+                SetWindowPos(overlayHwnd_, HWND_TOPMOST, x, y, curW, curH,
+                             SWP_NOACTIVATE | (currentlyShown ? 0 : SWP_SHOWWINDOW));
                 currentlyShown = true;
+                lastW = curW;
+                lastH = curH;
                 dirty_.store(true);
             } else {
-                SetWindowPos(overlayHwnd_, HWND_TOPMOST, x, y, kOverlayWidth, kOverlayHeight,
+                SetWindowPos(overlayHwnd_, HWND_TOPMOST, x, y, curW, curH,
                              SWP_NOACTIVATE | SWP_NOSIZE);
             }
 

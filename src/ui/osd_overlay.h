@@ -37,6 +37,7 @@ private:
     std::atomic<HWND> gameHwnd_{nullptr};
     std::atomic<uint64_t> visibleUntilTick_{0};
     std::atomic<bool> dirty_{true};
+    std::atomic<float> uiScale_{1.0f};
 
     std::string lastBannerText_;
     std::thread uiThread_;

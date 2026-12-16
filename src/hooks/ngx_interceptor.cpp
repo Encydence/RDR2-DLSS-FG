@@ -188,18 +188,44 @@ void NGXInterceptor::OnEvaluateFeaturePost(
     FrameResources frame{};
     frame.depth = depthCopy.resource;
     frame.depthState = depthCopy.state;
+    frame.depthFormat = depthCopy.format;
     frame.depthWidth = depthCopy.width;
     frame.depthHeight = depthCopy.height;
 
     frame.motionVectors = mvecCopy.resource;
     frame.mvecState = mvecCopy.state;
+    frame.mvecFormat = mvecCopy.format;
     frame.mvecWidth = mvecCopy.width;
     frame.mvecHeight = mvecCopy.height;
 
     frame.hudlessColor = hudlessCopy.resource;
     frame.hudlessState = hudlessCopy.state;
+    frame.hudlessFormat = hudlessCopy.format;
     frame.hudlessWidth = hudlessCopy.width;
     frame.hudlessHeight = hudlessCopy.height;
+
+    // Query active DLSS render subrect dimensions & offsets (critical when DLSS Quality/Balanced/Performance
+    // renders into a top-left subrect of a full-res texture, e.g., 2560x1440 inside 3840x2160).
+    unsigned int subW = 0, subH = 0;
+    if (!NGXSucceeded(params->Get("DLSS.Render.Subrect.Dimensions.Width", &subW)) || subW == 0) {
+        params->Get("Width", &subW);
+    }
+    if (!NGXSucceeded(params->Get("DLSS.Render.Subrect.Dimensions.Height", &subH)) || subH == 0) {
+        params->Get("Height", &subH);
+    }
+    frame.renderWidth  = (subW > 0 && subW <= frame.mvecWidth)  ? subW : frame.mvecWidth;
+    frame.renderHeight = (subH > 0 && subH <= frame.mvecHeight) ? subH : frame.mvecHeight;
+
+    unsigned int depthBaseX = 0, depthBaseY = 0;
+    unsigned int mvBaseX = 0, mvBaseY = 0;
+    params->Get("DLSS.Input.Depth.Subrect.Base.X", &depthBaseX);
+    params->Get("DLSS.Input.Depth.Subrect.Base.Y", &depthBaseY);
+    params->Get("DLSS.Input.MV.Subrect.Base.X", &mvBaseX);
+    params->Get("DLSS.Input.MV.Subrect.Base.Y", &mvBaseY);
+    frame.depthSubrectLeft = depthBaseX;
+    frame.depthSubrectTop  = depthBaseY;
+    frame.mvecSubrectLeft  = mvBaseX;
+    frame.mvecSubrectTop   = mvBaseY;
 
     if (!NGXSucceeded(params->Get("Jitter.Offset.X", &frame.jitterX))) frame.jitterX = 0.0f;
     if (!NGXSucceeded(params->Get("Jitter.Offset.Y", &frame.jitterY))) frame.jitterY = 0.0f;
@@ -217,10 +243,16 @@ void NGXInterceptor::OnEvaluateFeaturePost(
     frame.validThisFrame = (frame.depth != nullptr && frame.motionVectors != nullptr);
 
     if (frame.validThisFrame && capturedCount_.fetch_add(1) == 0) {
-        LOG_INFO("First RDR2 DLSS frame captured! Depth=%ux%u, MVec=%ux%u, HUDLess=%ux%u.",
-                 frame.depthWidth, frame.depthHeight,
-                 frame.mvecWidth, frame.mvecHeight,
-                 frame.hudlessWidth, frame.hudlessHeight);
+        LOG_INFO(
+            "First RDR2 DLSS frame captured! RenderSubrect=%ux%u, Depth=%ux%u (fmt=%d, base=%u,%u), "
+            "MVec=%ux%u (fmt=%d, base=%u,%u), HUDLess=%ux%u (fmt=%d), NGX_MVScale=(%.4f, %.4f), "
+            "depthInv=%d, mvLowRes=%d, mvJittered=%d.",
+            frame.renderWidth, frame.renderHeight,
+            frame.depthWidth, frame.depthHeight, static_cast<int>(frame.depthFormat), frame.depthSubrectLeft, frame.depthSubrectTop,
+            frame.mvecWidth, frame.mvecHeight, static_cast<int>(frame.mvecFormat), frame.mvecSubrectLeft, frame.mvecSubrectTop,
+            frame.hudlessWidth, frame.hudlessHeight, static_cast<int>(frame.hudlessFormat),
+            frame.mvScaleX, frame.mvScaleY,
+            frame.depthInverted ? 1 : 0, frame.mvLowRes ? 1 : 0, frame.mvJittered ? 1 : 0);
     }
 
     std::lock_guard<std::mutex> lock(mutex_);

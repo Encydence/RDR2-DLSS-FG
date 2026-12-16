@@ -1,5 +1,6 @@
 #include "streamline/streamline_bridge.h"
 #include "core/logger.h"
+
 #include <winver.h>
 #include <algorithm>
 #include <filesystem>
@@ -35,10 +36,10 @@ FileVer ReadDllVersion(const std::filesystem::path& path) {
     VS_FIXEDFILEINFO* info = nullptr;
     UINT len = 0;
     if (VerQueryValueW(buf.data(), L"\\", reinterpret_cast<LPVOID*>(&info), &len) && info && len >= sizeof(VS_FIXEDFILEINFO)) {
-      out.major = HIWORD(info->dwFileVersionMS);
-      out.minor = LOWORD(info->dwFileVersionMS);
-      out.build = HIWORD(info->dwFileVersionLS);
-      out.rev   = LOWORD(info->dwFileVersionLS);
+        out.major = HIWORD(info->dwFileVersionMS);
+        out.minor = LOWORD(info->dwFileVersionMS);
+        out.build = HIWORD(info->dwFileVersionLS);
+        out.rev   = LOWORD(info->dwFileVersionLS);
         out.valid = true;
     }
     return out;
@@ -423,6 +424,9 @@ void StreamlineBridge::PreparePresent(
         ownedResources.reserve(3);
         tags.reserve(3);
 
+        const uint32_t activeW = resources.renderWidth  > 0 ? resources.renderWidth  : resources.mvecWidth;
+        const uint32_t activeH = resources.renderHeight > 0 ? resources.renderHeight : resources.mvecHeight;
+
         if (resources.depth) {
             sl::Resource r{};
             r.type = sl::ResourceType::eTex2d;
@@ -430,8 +434,13 @@ void StreamlineBridge::PreparePresent(
             r.state = static_cast<uint32_t>(resources.depthState);
             r.width = resources.depthWidth;
             r.height = resources.depthHeight;
+            r.nativeFormat = static_cast<uint32_t>(resources.depthFormat);
+            r.mipLevels = 1;
+            r.arrayLayers = 1;
             ownedResources.push_back(r);
-            sl::Extent ext{0, 0, resources.depthWidth, resources.depthHeight};
+            const uint32_t extW = (activeW > 0 && activeW <= resources.depthWidth) ? activeW : resources.depthWidth;
+            const uint32_t extH = (activeH > 0 && activeH <= resources.depthHeight) ? activeH : resources.depthHeight;
+            sl::Extent ext{resources.depthSubrectTop, resources.depthSubrectLeft, extW, extH};
             tags.emplace_back(&ownedResources.back(), sl::kBufferTypeDepth, sl::ResourceLifecycle::eValidUntilPresent, &ext);
         }
 
@@ -442,21 +451,41 @@ void StreamlineBridge::PreparePresent(
             r.state = static_cast<uint32_t>(resources.mvecState);
             r.width = resources.mvecWidth;
             r.height = resources.mvecHeight;
+            r.nativeFormat = static_cast<uint32_t>(resources.mvecFormat);
+            r.mipLevels = 1;
+            r.arrayLayers = 1;
             ownedResources.push_back(r);
-            sl::Extent ext{0, 0, resources.mvecWidth, resources.mvecHeight};
+            const uint32_t extW = (activeW > 0 && activeW <= resources.mvecWidth) ? activeW : resources.mvecWidth;
+            const uint32_t extH = (activeH > 0 && activeH <= resources.mvecHeight) ? activeH : resources.mvecHeight;
+            sl::Extent ext{resources.mvecSubrectTop, resources.mvecSubrectLeft, extW, extH};
             tags.emplace_back(&ownedResources.back(), sl::kBufferTypeMotionVectors, sl::ResourceLifecycle::eValidUntilPresent, &ext);
         }
 
-        if (cfg.enableHudlessCapture && resources.hudlessColor) {
+        // Only tag DLSS Output as HUDLessColor if its format matches the swapchain backbuffer
+        // (RDR2's DLSS Output is usually pre-tonemap linear FP16 while the backbuffer is post-tonemap UNORM;
+        // feeding mismatched pre-tonemap HDR as HUDLessColor breaks Streamline's HUD/crosshair mask).
+        const bool hudlessFormatMatches = (resources.hudlessFormat == backbufferFormat);
+        static bool s_loggedHudlessSkip = false;
+        if (cfg.enableHudlessCapture && resources.hudlessColor && hudlessFormatMatches) {
             sl::Resource r{};
             r.type = sl::ResourceType::eTex2d;
             r.native = resources.hudlessColor;
             r.state = static_cast<uint32_t>(resources.hudlessState);
             r.width = resources.hudlessWidth;
             r.height = resources.hudlessHeight;
+            r.nativeFormat = static_cast<uint32_t>(resources.hudlessFormat);
+            r.mipLevels = 1;
+            r.arrayLayers = 1;
             ownedResources.push_back(r);
             sl::Extent ext{0, 0, resources.hudlessWidth, resources.hudlessHeight};
             tags.emplace_back(&ownedResources.back(), sl::kBufferTypeHUDLessColor, sl::ResourceLifecycle::eValidUntilPresent, &ext);
+        } else if (cfg.enableHudlessCapture && resources.hudlessColor && !hudlessFormatMatches && !s_loggedHudlessSkip) {
+            s_loggedHudlessSkip = true;
+            LOG_INFO(
+                "Skipping pre-tonemap HUDLessColor tag (DLSS Output fmt=%d != Backbuffer fmt=%d) "
+                "to prevent crosshair/HUD color-space mismatch artifacts.",
+                static_cast<int>(resources.hudlessFormat),
+                static_cast<int>(backbufferFormat));
         }
 
         if (!tags.empty()) {
@@ -582,13 +611,16 @@ void StreamlineBridge::ApplyDLSSGOptions(
     if (cfg.disableDuringLoadingOrMenus) {
         flags |= static_cast<uint32_t>(sl::DLSSGFlags::eEnableFullscreenMenuDetection);
     }
+    const uint32_t mvW = res.renderWidth  > 0 ? res.renderWidth  : (res.mvecWidth  ? res.mvecWidth  : backbufferWidth);
+    const uint32_t mvH = res.renderHeight > 0 ? res.renderHeight : (res.mvecHeight ? res.mvecHeight : backbufferHeight);
+
     opts.flags = static_cast<sl::DLSSGFlags>(flags);
     opts.numBackBuffers = backbufferCount;
     opts.colorWidth = backbufferWidth;
     opts.colorHeight = backbufferHeight;
     opts.colorBufferFormat = static_cast<uint32_t>(backbufferFormat);
-    opts.mvecDepthWidth = res.mvecWidth ? res.mvecWidth : backbufferWidth;
-    opts.mvecDepthHeight = res.mvecHeight ? res.mvecHeight : backbufferHeight;
+    opts.mvecDepthWidth = mvW;
+    opts.mvecDepthHeight = mvH;
 
     const sl::Result r = fnDLSSGSetOptions_(mainViewport_, opts);
     status_.dlssgCurrentlyActive = allowDlssg && (r == sl::Result::eOk);
