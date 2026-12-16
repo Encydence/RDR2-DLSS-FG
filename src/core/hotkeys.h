@@ -13,6 +13,7 @@ private:
     HotkeyManager() = default;
     bool WasJustPressed(uint32_t vk, bool& prevState);
 
+    bool prevCycleMvPreset_ = false;
     bool prevToggleOsd_ = false;
     bool prevToggleDlssg_ = false;
     bool prevCycleMfg_ = false;

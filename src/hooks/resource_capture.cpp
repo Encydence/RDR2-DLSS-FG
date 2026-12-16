@@ -5,15 +5,22 @@ namespace rdr2mod {
 
 void ResourceCapturePool::Reset() {
     std::lock_guard<std::mutex> lock(mutex_);
-    for (auto& slot : slots_) {
-        slot.copyTex.Reset();
-        slot.desc = {};
-        slot.currentState = D3D12_RESOURCE_STATE_COMMON;
+    ringIndex_ = 0;
+    for (size_t r = 0; r < kRingCount; ++r) {
+        for (size_t s = 0; s < kSlotCount; ++s) {
+            rings_[r][s].copyTex.Reset();
+            rings_[r][s].desc = {};
+            rings_[r][s].currentState = D3D12_RESOURCE_STATE_COMMON;
+        }
     }
 }
 
+void ResourceCapturePool::AdvanceFrame() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    ringIndex_ = (ringIndex_ + 1) % kRingCount;
+}
+
 DXGI_FORMAT ResourceCapturePool::MakeCopyCompatibleFormat(DXGI_FORMAT fmt) {
-    // Convert depth-stencil formats to typeless or shader-readable formats where needed.
     switch (fmt) {
         case DXGI_FORMAT_D32_FLOAT:               return DXGI_FORMAT_R32_TYPELESS;
         case DXGI_FORMAT_D32_FLOAT_S8X24_UINT:    return DXGI_FORMAT_R32G8X24_TYPELESS;
@@ -68,15 +75,13 @@ bool ResourceCapturePool::EnsureSlotAllocated(
         IID_PPV_ARGS(&slot.copyTex));
 
     if (FAILED(hr)) {
-        LOG_ERROR("Failed to allocate capture texture (%llux%u, fmt=%d): hr=0x%08X",
+        LOG_ERROR("Failed to allocate ring capture texture (%llux%u, fmt=%d): hr=0x%08X",
                   copyDesc.Width, copyDesc.Height, static_cast<int>(copyDesc.Format), static_cast<unsigned>(hr));
         return false;
     }
 
     slot.desc = copyDesc;
     slot.currentState = D3D12_RESOURCE_STATE_COPY_DEST;
-    LOG_DEBUG("Allocated capture texture %llux%u (fmt=%d).",
-              copyDesc.Width, copyDesc.Height, static_cast<int>(copyDesc.Format));
     return true;
 }
 
@@ -97,7 +102,7 @@ ResourceCapturePool::CapturedTexture ResourceCapturePool::CopyTextureOnCommandLi
     }
 
     std::lock_guard<std::mutex> lock(mutex_);
-    Slot& slot = slots_[slotIndex];
+    Slot& slot = rings_[ringIndex_][slotIndex];
     if (!EnsureSlotAllocated(device, slot, srcDesc)) {
         return result;
     }

@@ -7,10 +7,9 @@
 
 namespace rdr2mod {
 
-// Safely snapshots transient RDR2 render targets (Depth, Motion Vectors, HUD-less DLSS Output)
-// into dedicated D3D12 textures on the game's command list right after NGX EvaluateFeature.
-// This guarantees Streamline reads intact buffers during SwapChain::Present even if RAGE
-// reuses or transitions the original transient heap resources before Present.
+// 6-frame ring-buffered GPU capture pool for RDR2's transient Depth, Motion Vectors, and
+// HUD-less DLSS Output textures. Ring-buffering prevents Frame N+1 from overwriting Frame N's
+// textures while Streamline's asynchronous DLSS-G queue is still reading them on the GPU.
 class ResourceCapturePool {
 public:
     struct CapturedTexture {
@@ -21,7 +20,14 @@ public:
         DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
     };
 
+    static constexpr size_t kRingCount        = 6;
+    static constexpr size_t kSlotDepth        = 0;
+    static constexpr size_t kSlotMotionVector = 1;
+    static constexpr size_t kSlotHudlessColor = 2;
+    static constexpr size_t kSlotCount        = 3;
+
     void Reset();
+    void AdvanceFrame();
 
     CapturedTexture CopyTextureOnCommandList(
         ID3D12Device* device,
@@ -29,11 +35,6 @@ public:
         ID3D12Resource* source,
         D3D12_RESOURCE_STATES assumedSourceState,
         size_t slotIndex);
-
-    static constexpr size_t kSlotDepth        = 0;
-    static constexpr size_t kSlotMotionVector = 1;
-    static constexpr size_t kSlotHudlessColor = 2;
-    static constexpr size_t kSlotCount        = 3;
 
 private:
     struct Slot {
@@ -46,7 +47,8 @@ private:
     bool EnsureSlotAllocated(ID3D12Device* device, Slot& slot, const D3D12_RESOURCE_DESC& srcDesc);
 
     std::mutex mutex_;
-    Slot slots_[kSlotCount]{};
+    size_t ringIndex_ = 0;
+    Slot rings_[kRingCount][kSlotCount]{};
 };
 
 } // namespace rdr2mod

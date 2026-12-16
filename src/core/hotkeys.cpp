@@ -28,6 +28,17 @@ void HotkeyManager::Poll() {
         return;
     }
 
+    if (WasJustPressed(cfg.vkCycleMvPreset, prevCycleMvPreset_)) {
+        const uint32_t next = (static_cast<uint32_t>(cfg.mvScalePreset) + 1u) % 6u;
+        cfg.mvScalePreset = static_cast<MvScalePreset>(next);
+        ConfigManager::Instance().Update(cfg);
+        LOG_INFO("[Hotkey] MV Scale Preset -> %s", ToString(cfg.mvScalePreset));
+
+        char msg[96]{};
+        std::snprintf(msg, sizeof(msg), "Wektory ruchu: %s", ToString(cfg.mvScalePreset));
+        OsdOverlay::Instance().ShowNotification(msg);
+    }
+
     if (WasJustPressed(cfg.vkToggleOsd, prevToggleOsd_)) {
         OsdOverlay::Instance().TogglePinned();
         LOG_INFO("[Hotkey] OSD pinned -> %s", OsdOverlay::Instance().IsPinned() ? "ON" : "OFF");

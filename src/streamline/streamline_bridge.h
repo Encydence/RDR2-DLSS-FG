@@ -75,7 +75,8 @@ public:
     bool GetNativeInterface(void* proxyInterface, void** baseInterface);
 
     // Per-frame orchestration
-    bool BeginFrame(uint32_t frameIndex);
+    bool EnsureFrameToken(uint32_t frameIndex);
+    bool BeginNextFrame(uint32_t nextFrameIndex);
     void MarkSimulationStart();
     void MarkSimulationEnd();
     void MarkInputSample();

@@ -277,13 +277,25 @@ void CameraBridge::BuildFrameData(
         // camera motion (cameraMotionIncluded = eTrue), and aiming changes FOV + sensitivity.
     }
 
-    // Convert NGX pixel-space MV.Scale to Streamline normalized [-1, 1] UV-space mvecScale:
-    //   NGX:        pixelVelocity = rawMV * ngxMvScale
-    //   Streamline: uvVelocity    = rawMV * slMvecScale  (where uv = pixel / activeRenderSize)
+    // Convert NGX MV.Scale to Streamline normalized [-1, 1] UV-space mvecScale
+    // according to the active MVScalePreset (live-switchable via F7):
     const uint32_t mvNormW = res.renderWidth  > 0 ? res.renderWidth  : (res.mvecWidth  > 0 ? res.mvecWidth  : width);
     const uint32_t mvNormH = res.renderHeight > 0 ? res.renderHeight : (res.mvecHeight > 0 ? res.mvecHeight : height);
-    const float slMvScaleX = ((mvNormW > 0) ? (res.mvScaleX / static_cast<float>(mvNormW)) : res.mvScaleX) * cfg.mvScaleMultiplierX;
-    const float slMvScaleY = ((mvNormH > 0) ? (res.mvScaleY / static_cast<float>(mvNormH)) : res.mvScaleY) * cfg.mvScaleMultiplierY;
+    const float basePxX = (mvNormW > 0) ? (res.mvScaleX / static_cast<float>(mvNormW)) : res.mvScaleX;
+    const float basePxY = (mvNormH > 0) ? (res.mvScaleY / static_cast<float>(mvNormH)) : res.mvScaleY;
+
+    float slMvScaleX = basePxX;
+    float slMvScaleY = basePxY;
+    switch (cfg.mvScalePreset) {
+        case MvScalePreset::PixelPosPos: slMvScaleX =  basePxX; slMvScaleY =  basePxY; break;
+        case MvScalePreset::PixelNegNeg: slMvScaleX = -basePxX; slMvScaleY = -basePxY; break;
+        case MvScalePreset::PixelPosNeg: slMvScaleX =  basePxX; slMvScaleY = -basePxY; break;
+        case MvScalePreset::PixelNegPos: slMvScaleX = -basePxX; slMvScaleY =  basePxY; break;
+        case MvScalePreset::UvPosPos:    slMvScaleX =  1.0f;    slMvScaleY =  1.0f;    break;
+        case MvScalePreset::UvNegNeg:    slMvScaleX = -1.0f;    slMvScaleY = -1.0f;    break;
+    }
+    slMvScaleX *= cfg.mvScaleMultiplierX;
+    slMvScaleY *= cfg.mvScaleMultiplierY;
 
     outConstants = sl::Constants{};
     outConstants.cameraViewToClip = viewToClip;

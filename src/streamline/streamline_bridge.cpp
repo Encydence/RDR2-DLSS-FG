@@ -328,23 +328,41 @@ bool StreamlineBridge::GetNativeInterface(void* proxyInterface, void** baseInter
     return fnGetNativeInterface_(proxyInterface, baseInterface) == sl::Result::eOk;
 }
 
-bool StreamlineBridge::BeginFrame(uint32_t frameIndex) {
+bool StreamlineBridge::EnsureFrameToken(uint32_t frameIndex) {
     std::lock_guard<std::mutex> lock(mutex_);
     if (!status_.initialized || !fnGetNewFrameToken_) {
         return false;
     }
-
+    if (currentFrameToken_) {
+        return true;
+    }
     sl::FrameToken* token = nullptr;
     if (fnGetNewFrameToken_(token, &frameIndex) != sl::Result::eOk || !token) {
         return false;
     }
-
     currentFrameToken_ = token;
+    return true;
+}
 
-    if (fnReflexSleep_) {
+bool StreamlineBridge::BeginNextFrame(uint32_t nextFrameIndex) {
+    sl::FrameToken* token = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!status_.initialized || !fnGetNewFrameToken_) {
+            return false;
+        }
+        if (fnGetNewFrameToken_(token, &nextFrameIndex) != sl::Result::eOk || !token) {
+            return false;
+        }
+        currentFrameToken_ = token;
+    }
+
+    // Call slReflexSleep at the START of the new frame (right after previous Present returns),
+    // NOT before Present(), so Streamline's async present thread is never stalled!
+    if (fnReflexSleep_ && token) {
         const ModConfig cfg = ConfigManager::Instance().GetSnapshot();
         if (cfg.reflexMode != ReflexModeSetting::Off || cfg.dlssgMode != DLSSGModeSetting::Off) {
-            fnReflexSleep_(*currentFrameToken_);
+            fnReflexSleep_(*token);
         }
     }
     return true;

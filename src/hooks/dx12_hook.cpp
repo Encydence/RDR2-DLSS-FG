@@ -374,9 +374,10 @@ void DX12Hook::PrePresentCommon(IDXGISwapChain* swapChain) {
         }
     }
 
-    const uint32_t frameIdx = frameCounter_.fetch_add(1);
     auto& sl = StreamlineBridge::Instance();
-    sl.BeginFrame(frameIdx);
+    // Ensure a valid frame token exists on frame 0; subsequent tokens advance in PostPresentCommon()
+    // so SimulationStart, RenderSubmit, Constants, Tags, and Present all share the exact same FrameToken.
+    sl.EnsureFrameToken(frameCounter_.load());
 
     const FrameResources res = NGXInterceptor::Instance().ConsumeLatestFrameResources();
     const RawMouseSnapshot mouseSnap = RawInputHook::Instance().ConsumeSnapshot();
@@ -407,6 +408,10 @@ void DX12Hook::PrePresentCommon(IDXGISwapChain* swapChain) {
 void DX12Hook::PostPresentCommon() {
     auto& sl = StreamlineBridge::Instance();
     sl.MarkPresentEnd();
+
+    // Advance to the next frame token, run Reflex Sleep at start of frame N+1, then mark SimulationStart
+    const uint32_t nextFrameIdx = frameCounter_.fetch_add(1) + 1;
+    sl.BeginNextFrame(nextFrameIdx);
     sl.MarkSimulationStart();
 }
 

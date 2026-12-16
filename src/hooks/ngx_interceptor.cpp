@@ -171,6 +171,9 @@ void NGXInterceptor::OnEvaluateFeaturePost(
 
     const ModConfig cfg = ConfigManager::Instance().GetSnapshot();
 
+    // Advance 6-frame ring slot so this frame's GPU copies cannot overwrite previous in-flight frames
+    capturePool_.AdvanceFrame();
+
     // Right after NGX DLSS EvaluateFeature, Depth & MotionVectors are in
     // NON_PIXEL_SHADER_RESOURCE, and Output (upscaled HUD-less color) is in UNORDERED_ACCESS.
     const auto depthCopy = capturePool_.CopyTextureOnCommandList(
@@ -227,10 +230,12 @@ void NGXInterceptor::OnEvaluateFeaturePost(
     frame.mvecSubrectLeft  = mvBaseX;
     frame.mvecSubrectTop   = mvBaseY;
 
+    const bool gotMvScaleX = NGXSucceeded(params->Get("MV.Scale.X", &frame.mvScaleX));
+    const bool gotMvScaleY = NGXSucceeded(params->Get("MV.Scale.Y", &frame.mvScaleY));
+    if (!gotMvScaleX) frame.mvScaleX = 1.0f;
+    if (!gotMvScaleY) frame.mvScaleY = 1.0f;
     if (!NGXSucceeded(params->Get("Jitter.Offset.X", &frame.jitterX))) frame.jitterX = 0.0f;
     if (!NGXSucceeded(params->Get("Jitter.Offset.Y", &frame.jitterY))) frame.jitterY = 0.0f;
-    if (!NGXSucceeded(params->Get("MV.Scale.X", &frame.mvScaleX))) frame.mvScaleX = 1.0f;
-    if (!NGXSucceeded(params->Get("MV.Scale.Y", &frame.mvScaleY))) frame.mvScaleY = 1.0f;
 
     int resetFlag = 0;
     if (NGXSucceeded(params->Get("Reset", &resetFlag))) {
@@ -242,17 +247,27 @@ void NGXInterceptor::OnEvaluateFeaturePost(
     frame.mvJittered = featureMvJittered_;
     frame.validThisFrame = (frame.depth != nullptr && frame.motionVectors != nullptr);
 
-    if (frame.validThisFrame && capturedCount_.fetch_add(1) == 0) {
-        LOG_INFO(
-            "First RDR2 DLSS frame captured! RenderSubrect=%ux%u, Depth=%ux%u (fmt=%d, base=%u,%u), "
-            "MVec=%ux%u (fmt=%d, base=%u,%u), HUDLess=%ux%u (fmt=%d), NGX_MVScale=(%.4f, %.4f), "
-            "depthInv=%d, mvLowRes=%d, mvJittered=%d.",
-            frame.renderWidth, frame.renderHeight,
-            frame.depthWidth, frame.depthHeight, static_cast<int>(frame.depthFormat), frame.depthSubrectLeft, frame.depthSubrectTop,
-            frame.mvecWidth, frame.mvecHeight, static_cast<int>(frame.mvecFormat), frame.mvecSubrectLeft, frame.mvecSubrectTop,
-            frame.hudlessWidth, frame.hudlessHeight, static_cast<int>(frame.hudlessFormat),
-            frame.mvScaleX, frame.mvScaleY,
-            frame.depthInverted ? 1 : 0, frame.mvLowRes ? 1 : 0, frame.mvJittered ? 1 : 0);
+    static uint32_t s_lastLoggedW = 0;
+    static uint32_t s_lastLoggedH = 0;
+    if (frame.validThisFrame) {
+        const uint64_t count = capturedCount_.fetch_add(1);
+        if (count == 0 || frame.renderWidth != s_lastLoggedW || frame.renderHeight != s_lastLoggedH) {
+            s_lastLoggedW = frame.renderWidth;
+            s_lastLoggedH = frame.renderHeight;
+            LOG_INFO(
+                "RDR2 DLSS frame #%llu captured! RenderSubrect=%ux%u, Depth=%ux%u (fmt=%d, base=%u,%u), "
+                "MVec=%ux%u (fmt=%d, base=%u,%u), HUDLess=%ux%u (fmt=%d), "
+                "NGX_MVScale=(%.4f[ok=%d], %.4f[ok=%d]), Jitter=(%.4f, %.4f), depthInv=%d, mvLowRes=%d, mvJittered=%d.",
+                static_cast<unsigned long long>(count),
+                frame.renderWidth, frame.renderHeight,
+                frame.depthWidth, frame.depthHeight, static_cast<int>(frame.depthFormat), frame.depthSubrectLeft, frame.depthSubrectTop,
+                frame.mvecWidth, frame.mvecHeight, static_cast<int>(frame.mvecFormat), frame.mvecSubrectLeft, frame.mvecSubrectTop,
+                frame.hudlessWidth, frame.hudlessHeight, static_cast<int>(frame.hudlessFormat),
+                frame.mvScaleX, gotMvScaleX ? 1 : 0,
+                frame.mvScaleY, gotMvScaleY ? 1 : 0,
+                frame.jitterX, frame.jitterY,
+                frame.depthInverted ? 1 : 0, frame.mvLowRes ? 1 : 0, frame.mvJittered ? 1 : 0);
+        }
     }
 
     std::lock_guard<std::mutex> lock(mutex_);

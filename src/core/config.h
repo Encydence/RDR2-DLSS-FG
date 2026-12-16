@@ -26,6 +26,15 @@ enum class CoexistencePolicy : uint32_t {
     ForceBoth      = 2, // Attempt to keep both DLSS-G and Latewarp active simultaneously
 };
 
+enum class MvScalePreset : uint32_t {
+    PixelPosPos = 0, // (+MV.Scale / renderW, +MV.Scale / renderH)
+    PixelNegNeg = 1, // (-MV.Scale / renderW, -MV.Scale / renderH)
+    PixelPosNeg = 2, // (+MV.Scale / renderW, -MV.Scale / renderH)
+    PixelNegPos = 3, // (-MV.Scale / renderW, +MV.Scale / renderH)
+    UvPosPos    = 4, // (+1.0, +1.0) - raw normalized UV
+    UvNegNeg    = 5, // (-1.0, -1.0) - inverted normalized UV
+};
+
 struct ModConfig {
     // General
     std::wstring streamlineDir = L"streamline";
@@ -41,6 +50,7 @@ struct ModConfig {
     bool disableDuringLoadingOrMenus = true;
     float mvScaleMultiplierX = 1.0f;  // Fine-tuning multiplier (use -1.0 to invert X MV axis if needed)
     float mvScaleMultiplierY = 1.0f;  // Fine-tuning multiplier (use -1.0 to invert Y MV axis if needed)
+    MvScalePreset mvScalePreset = MvScalePreset::PixelPosPos;
 
     // NVIDIA Reflex & Reflex 2 (Frame Warp / Latewarp)
     ReflexModeSetting reflexMode = ReflexModeSetting::Reflex2FrameWarp;
@@ -60,6 +70,7 @@ struct ModConfig {
     int32_t cameraRipInstructionLen = 7;
 
     // Hotkeys (Win32 VK_* codes)
+    uint32_t vkCycleMvPreset = 0x76;     // VK_F7
     uint32_t vkToggleOsd = 0x77;         // VK_F8
     uint32_t vkToggleDlssg = 0x78;       // VK_F9
     uint32_t vkCycleMfg = 0x79;          // VK_F10
@@ -90,5 +101,6 @@ private:
 const char* ToString(DLSSGModeSetting mode);
 const char* ToString(ReflexModeSetting mode);
 const char* ToString(CoexistencePolicy policy);
+const char* ToString(MvScalePreset preset);
 
 } // namespace rdr2mod

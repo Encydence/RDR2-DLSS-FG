@@ -14,8 +14,8 @@ namespace rdr2mod {
 namespace {
 
 constexpr wchar_t kOverlayClassName[] = L"RDR2_DLSSG_Reflex2_OSD_Class";
-constexpr int kBaseOverlayWidth  = 450;
-constexpr int kBaseOverlayHeight = 118;
+constexpr int kBaseOverlayWidth  = 465;
+constexpr int kBaseOverlayHeight = 140;
 constexpr int kBaseOverlayMargin = 20;
 
 int ScalePx(int basePx, float scale) {
@@ -228,13 +228,22 @@ void OsdOverlay::PaintOverlay(HDC hdc, int width, int height) {
     RECT rcRfVal{colSplitX, ScalePx(61, s), width - padX, ScalePx(85, s)};
     DrawTextW(memDC, rfVal.c_str(), -1, &rcRfVal, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 
+    // Line 3: Active Motion Vector preset
+    SetTextColor(memDC, RGB(175, 188, 205));
+    RECT rcMvLbl{padX, ScalePx(86, s), colSplitX, ScalePx(108, s)};
+    DrawTextW(memDC, L"Motion Vectors: ", -1, &rcMvLbl, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    SetTextColor(memDC, RGB(196, 181, 253));
+    std::wstring mvVal = Utf8ToWide(ToString(cfg.mvScalePreset));
+    RECT rcMvVal{colSplitX, ScalePx(86, s), width - padX, ScalePx(108, s)};
+    DrawTextW(memDC, mvVal.c_str(), -1, &rcMvVal, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+
     // Footer: Hotkeys hint
     SelectObject(memDC, fontSmall);
     SetTextColor(memDC, RGB(130, 145, 165));
     const wchar_t* footer = pinned_.load()
-                                ? L"[F8] Ukryj OSD   [F9] DLSS-G   [F10] 2x-6x   [F11] Reflex   [F12] Reload"
-                                : L"[F8] Przypnij    [F9] DLSS-G   [F10] 2x-6x   [F11] Reflex   [F12] Reload";
-    RECT rcFoot{padX, ScalePx(90, s), width - padX, ScalePx(112, s)};
+                                ? L"[F7] MV  [F8] Ukryj  [F9] DLSS-G  [F10] 2x-6x  [F11] Reflex  [F12] Reload"
+                                : L"[F7] MV  [F8] Pin    [F9] DLSS-G  [F10] 2x-6x  [F11] Reflex  [F12] Reload";
+    RECT rcFoot{padX, ScalePx(113, s), width - padX, ScalePx(134, s)};
     DrawTextW(memDC, footer, -1, &rcFoot, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 
     BitBlt(hdc, 0, 0, width, height, memDC, 0, 0, SRCCOPY);

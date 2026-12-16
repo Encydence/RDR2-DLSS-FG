@@ -76,6 +76,8 @@ bool ConfigManager::Load(const std::wstring& iniPath) {
     cfg.disableDuringLoadingOrMenus = ReadBool(L"DLSS_FrameGeneration", L"DisableDuringMenus", true, iniPath_);
     cfg.mvScaleMultiplierX = ReadFloat(L"DLSS_FrameGeneration", L"MVScaleMultiplierX", 1.0f, iniPath_);
     cfg.mvScaleMultiplierY = ReadFloat(L"DLSS_FrameGeneration", L"MVScaleMultiplierY", 1.0f, iniPath_);
+    cfg.mvScalePreset = static_cast<MvScalePreset>(
+        std::clamp(ReadInt(L"DLSS_FrameGeneration", L"MVScalePreset", 0, iniPath_), 0, 5));
 
     cfg.reflexMode = static_cast<ReflexModeSetting>(
         std::clamp(ReadInt(L"Reflex2", L"Mode", 3, iniPath_), 0, 3));
@@ -94,6 +96,7 @@ bool ConfigManager::Load(const std::wstring& iniPath) {
     cfg.cameraRipOffset = ReadInt(L"CameraScanner", L"RipOffset", 3, iniPath_);
     cfg.cameraRipInstructionLen = ReadInt(L"CameraScanner", L"RipInstructionLength", 7, iniPath_);
 
+    cfg.vkCycleMvPreset = static_cast<uint32_t>(ReadInt(L"Hotkeys", L"CycleMVPreset", VK_F7, iniPath_));
     cfg.vkToggleOsd = static_cast<uint32_t>(ReadInt(L"Hotkeys", L"ToggleOSD", VK_F8, iniPath_));
     cfg.vkToggleDlssg = static_cast<uint32_t>(ReadInt(L"Hotkeys", L"ToggleDLSSG", VK_F9, iniPath_));
     cfg.vkCycleMfg = static_cast<uint32_t>(ReadInt(L"Hotkeys", L"CycleMFG", VK_F10, iniPath_));
@@ -162,6 +165,18 @@ const char* ToString(CoexistencePolicy policy) {
         case CoexistencePolicy::PreferFrameGen: return "PreferFrameGen";
         case CoexistencePolicy::PreferReflex2:  return "PreferReflex2";
         case CoexistencePolicy::ForceBoth:      return "ForceBoth";
+    }
+    return "Unknown";
+}
+
+const char* ToString(MvScalePreset preset) {
+    switch (preset) {
+        case MvScalePreset::PixelPosPos: return "Pixel (+, +)";
+        case MvScalePreset::PixelNegNeg: return "Pixel (-, -)";
+        case MvScalePreset::PixelPosNeg: return "Pixel (+, -)";
+        case MvScalePreset::PixelNegPos: return "Pixel (-, +)";
+        case MvScalePreset::UvPosPos:    return "UV (+, +)";
+        case MvScalePreset::UvNegNeg:    return "UV (-, -)";
     }
     return "Unknown";
 }
