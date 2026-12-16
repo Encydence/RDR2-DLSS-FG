@@ -19,8 +19,8 @@ namespace rdr2mod {
 
 namespace {
 
-constexpr wchar_t kOverlayClassName[] = L"RDR2_DLSSG_Reflex2_Minimal_OSD";
-constexpr int kBaseCardWidth    = 364;
+constexpr wchar_t kOverlayClassName[] = L"RDR2_DLSS_FG_OSD";
+constexpr int kBaseCardWidth    = 408;
 constexpr int kBaseCardHeight   = 118;
 constexpr int kBaseShadowPad    = 10;
 constexpr int kBaseScreenMargin = 20;
@@ -141,7 +141,15 @@ void OsdOverlay::ShowNotification(const std::string& message, uint32_t durationM
         std::lock_guard<std::mutex> lock(mutex_);
         lastBannerText_ = message;
     }
-    visibleUntilTick_.store(GetTickCount64() + durationMs);
+    const uint64_t now = GetTickCount64();
+    visibleUntilTick_.store(now + durationMs);
+    toastUntilTick_.store(now + 2400);
+    dirty_.store(true);
+}
+
+void OsdOverlay::UpdateFps(float nativeFps, float fgFps) {
+    nativeFps_.store(nativeFps, std::memory_order_relaxed);
+    fgFps_.store(fgFps, std::memory_order_relaxed);
     dirty_.store(true);
 }
 
@@ -261,14 +269,41 @@ void OsdOverlay::RenderMonochromeCard(HWND hwnd, int x, int y, int width, int he
 
         // Header
         Gdiplus::SolidBrush titleBrush(Gdiplus::Color(242, 244, 244, 248));
-        Gdiplus::RectF rcTitle(leftX, cardY + ScaleF(8.0f, s), cardW * 0.55f, ScaleF(22.0f, s));
-        g.DrawString(L"RDR2  \u00B7  DLSS-G", -1, &fontTitle, rcTitle, &fmtLeft, &titleBrush);
+        Gdiplus::RectF rcTitle(leftX, cardY + ScaleF(8.0f, s), cardW * 0.36f, ScaleF(22.0f, s));
+        g.DrawString(L"RDR2  \u00B7  DLSS-FG", -1, &fontTitle, rcTitle, &fmtLeft, &titleBrush);
 
-        if (!bannerMsg.empty()) {
-            Gdiplus::SolidBrush toastBrush(Gdiplus::Color(168, 175, 175, 184));
-            std::wstring wToast = Utf8ToWide(bannerMsg);
-            Gdiplus::RectF rcToast(cardX + cardW * 0.45f, cardY + ScaleF(8.0f, s), cardW * 0.55f - padX, ScaleF(22.0f, s));
-            g.DrawString(wToast.c_str(), -1, &fontToast, rcToast, &fmtRight, &toastBrush);
+        // Header right side: native/FG FPS counter + Pinned/Toast status
+        const float natFps = nativeFps_.load(std::memory_order_relaxed);
+        const float outFps = fgFps_.load(std::memory_order_relaxed);
+        const bool showToast = !bannerMsg.empty() && (GetTickCount64() < toastUntilTick_.load());
+
+        std::wstring rightHeader;
+        if (natFps >= 0.5f) {
+            wchar_t fpsBuf[48]{};
+            const int nInt = static_cast<int>(std::lround(natFps));
+            const int fInt = static_cast<int>(std::lround(outFps));
+            swprintf_s(fpsBuf, L"%d/%d FPS", nInt, fInt);
+            rightHeader = fpsBuf;
+        }
+
+        std::wstring rightStatus;
+        if (showToast) {
+            rightStatus = Utf8ToWide(bannerMsg);
+        } else if (pinned_.load()) {
+            rightStatus = L"Pinned";
+        }
+
+        if (!rightStatus.empty()) {
+            if (!rightHeader.empty()) {
+                rightHeader += L"  \u00B7  ";
+            }
+            rightHeader += rightStatus;
+        }
+
+        if (!rightHeader.empty()) {
+            Gdiplus::SolidBrush toastBrush(Gdiplus::Color(186, 192, 192, 200));
+            Gdiplus::RectF rcToast(cardX + cardW * 0.38f, cardY + ScaleF(8.0f, s), cardW * 0.62f - padX, ScaleF(22.0f, s));
+            g.DrawString(rightHeader.c_str(), -1, &fontToast, rcToast, &fmtRight, &toastBrush);
         }
 
         // Minimal divider
@@ -369,7 +404,7 @@ void OsdOverlay::ThreadMain() {
     overlayHwnd_ = CreateWindowExW(
         WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
         kOverlayClassName,
-        L"RDR2_Minimal_OSD",
+        L"RDR2_DLSS_FG_OSD",
         WS_POPUP,
         0,
         0,
@@ -387,7 +422,7 @@ void OsdOverlay::ThreadMain() {
         return;
     }
 
-    LOG_INFO("Minimal monochrome OSD initialized (top-right, auto-scaled, F8 to pin/unpin).");
+    LOG_INFO("In-game OSD initialized (top-right, auto-scaled, F8 to pin/unpin).");
 
     bool windowShown = false;
     float currentAlpha = 0.0f;

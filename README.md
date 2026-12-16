@@ -1,11 +1,11 @@
-# RDR2 DLSS Frame Generation & NVIDIA Reflex Mod
+# RDR2-DLSS-FG
 
 A native C++20 DirectX 12 mod for **Red Dead Redemption 2** that integrates **NVIDIA Streamline SDK** directly with RDR2's built-in NGX DLSS pipeline to add:
 
-- **DLSS Frame Generation (DLSS-G)** — 2× Frame Generation on RTX 40/50 GPUs and Multi-Frame Generation (3×–6× & Dynamic MFG) on RTX 50-series GPUs.
+- **DLSS Frame Generation (DLSS-FG)** — 2× Frame Generation on RTX 40/50 GPUs and Multi-Frame Generation (3×–6× & Dynamic MFG) on RTX 50-series GPUs.
 - **NVIDIA Reflex Low Latency (+ Boost)** & **PC Latency (PCL)** frame markers (`SimulationStart`, `RenderSubmit`, `Present`).
-- **Minimal Monochrome OSD** — resolution- and DPI-independent (`UnitPixel`), click-through, top-right status overlay with smooth fade-in/out and optional pinning (`F8`).
-- **Persistent Settings** — every hotkey change is automatically saved to `RDR2_DLSSG_Reflex2.ini` and restored on the next session.
+- **In-game OSD** — resolution- and DPI-independent (`UnitPixel`), click-through, top-right status overlay with a live native / post-FG FPS counter, smooth fade-in/out, and optional pinning (`F8`).
+- **Persistent Settings** — every hotkey change is automatically saved to `RDR2_DLSS_FG.ini` and restored on the next session.
 
 > **Single-Player Only:** Do **not** use this mod in *Red Dead Online*. Modifying DXGI/NGX libraries in multiplayer may trigger anti-cheat enforcement.
 
@@ -31,14 +31,14 @@ A native C++20 DirectX 12 mod for **Red Dead Redemption 2** that integrates **NV
 ## Installation
 
 ### Option A — Standalone `dxgi.dll` Proxy (Recommended)
-1. Download the compiled release artifact (`RDR2-DLSSG-Reflex2-win64.zip`) from GitHub Actions / Releases.
-2. Extract **`dxgi.dll`** and **`RDR2_DLSSG_Reflex2.ini`** into your Red Dead Redemption 2 root directory (next to `RDR2.exe`).
+1. Download the compiled release artifact (`RDR2-DLSS-FG-win64.zip`) from GitHub Actions / Releases.
+2. Extract **`dxgi.dll`** and **`RDR2_DLSS_FG.ini`** into your Red Dead Redemption 2 root directory (next to `RDR2.exe`).
 3. Create a **`streamline\`** subfolder next to `RDR2.exe` and copy the NVIDIA Streamline `sl.*.dll` files into it:
    ```text
    Red Dead Redemption 2\
    ├── RDR2.exe
    ├── dxgi.dll
-   ├── RDR2_DLSSG_Reflex2.ini
+   ├── RDR2_DLSS_FG.ini
    └── streamline\
        ├── sl.interposer.dll
        ├── sl.common.dll
@@ -50,21 +50,21 @@ A native C++20 DirectX 12 mod for **Red Dead Redemption 2** that integrates **NV
 
 ### Option B — `.asi` Plugin (If Another Mod Uses `dxgi.dll`, e.g., ReShade)
 1. Install *Ultimate ASI Loader* (`version.dll` or `dinput8.dll`).
-2. Copy **`RDR2_DLSSG_Reflex2.asi`** and **`RDR2_DLSSG_Reflex2.ini`** next to `RDR2.exe`, and place the Streamline DLLs in `<RDR2>\streamline\`.
+2. Copy **`RDR2_DLSS_FG.asi`** and **`RDR2_DLSS_FG.ini`** next to `RDR2.exe`, and place the Streamline DLLs in `<RDR2>\streamline\`.
 
 ---
 
 ## In-Game Hotkeys
 
-All hotkey changes are persisted automatically to `RDR2_DLSSG_Reflex2.ini`.
+All hotkey changes are persisted automatically to `RDR2_DLSS_FG.ini`.
 
 | Key | Action |
 | --- | --- |
-| `F8` | Pin / auto-hide the minimal monochrome OSD |
+| `F8` | Pin / auto-hide the OSD |
 | `F9` | Toggle DLSS Frame Generation (`ON` / `OFF`) |
 | `F10` | Cycle Frame Generation multiplier (`2×` → `3×` → `4×` → up to GPU max) |
 | `F11` | Cycle Reflex mode (`Off` → `On` → `On + Boost`) |
-| `F12` | Reload `RDR2_DLSSG_Reflex2.ini` live without restarting the game |
+| `F12` | Reload `RDR2_DLSS_FG.ini` live without restarting the game |
 
 ---
 
@@ -76,15 +76,15 @@ All hotkey changes are persisted automatically to `RDR2_DLSSG_Reflex2.ini`.
 | **D3D12 & SwapChain Hooks** | `src/hooks/dx12_hook.*` | Hooks `D3D12CreateDevice` (filtered to NVIDIA adapters `0x10DE`), `CreateSwapChain*`, `ExecuteCommandLists`, `Present`/`Present1`, and `ResizeBuffers`; drives Streamline frame tokens, `GetCurrentBackBufferIndex()`, and Reflex Sleep at frame start. |
 | **NGX Interceptor & GPU Ring Buffer** | `src/hooks/ngx_interceptor.*`, `src/hooks/resource_capture.*` | Hooks `_nvngx.dll` (`NVSDK_NGX_D3D12_CreateFeature` / `EvaluateFeature`) via `NVSDK_NGX_Parameter` to capture Depth (Reversed-Z), Motion Vectors (`Pixel +, +`), Jitter, Subrect extents, and Reset flags into an 8-frame GPU ring buffer paired 1:1 with `Present` via a thread-safe FIFO queue. |
 | **Streamline Bridge** | `src/streamline/streamline_bridge.*`, `src/streamline/sl_abi_compat.h` | Dynamically loads `sl.interposer.dll` and feature plugins (`sl.dlss_g`, `sl.reflex`, `sl.pcl`). |
-| **Camera Constants Bridge** | `src/reflex2/camera_bridge.*` | Normalizes NGX pixel-space motion vectors to Streamline `[-1, 1]` UV space and constructs per-frame `sl::Constants`. |
-| **Minimal Monochrome OSD & Config** | `src/ui/osd_overlay.*`, `src/core/config.*`, `src/core/hotkeys.*` | Click-through GDI+ per-pixel alpha overlay in the top-right corner with `UnitPixel` 4K auto-scaling, smooth fade-in/out, and automatic INI persistence. |
+| **Camera Constants Bridge** | `src/camera/camera_bridge.*` | Normalizes NGX pixel-space motion vectors to Streamline `[-1, 1]` UV space and constructs per-frame `sl::Constants`. |
+| **In-game OSD & Config** | `src/ui/osd_overlay.*`, `src/core/config.*`, `src/core/hotkeys.*` | Click-through GDI+ per-pixel alpha overlay in the top-right corner with live native/post-FG FPS display, `UnitPixel` 4K auto-scaling, smooth fade-in/out, and automatic INI persistence. |
 
 ---
 
 ## Building from Source
 
 ### Cloud Build via GitHub Actions (No Local Compiler Required)
-Push to `main` (or trigger **Actions → Build RDR2 DLSS-G + Reflex 2 Mod → Run workflow**). The workflow automatically fetches official `NVIDIA-RTX/Streamline` headers and MinHook `v1.3.4`, compiles both `dxgi.dll` and `RDR2_DLSSG_Reflex2.asi` on `windows-latest`, and uploads `RDR2-DLSSG-Reflex2-win64.zip` under **Artifacts**.
+Push to `main` (or trigger **Actions → Build RDR2-DLSS-FG → Run workflow**). The workflow automatically fetches official `NVIDIA-RTX/Streamline` headers and MinHook `v1.3.4`, compiles both `dxgi.dll` and `RDR2_DLSS_FG.asi` on `windows-latest`, and uploads `RDR2-DLSS-FG-win64.zip` under **Artifacts**.
 
 ### Local Build (Windows x64)
 Requires **Visual Studio 2022/2026 Build Tools (Desktop development with C++)**, **CMake 3.24+**, and **Git**:
@@ -102,5 +102,5 @@ Compiled binaries and config are copied to `dist\`.
 
 - **G-Sync / VRR + Frame Generation:** Enable **G-Sync** + **V-Sync ON** in NVIDIA Control Panel / NVIDIA App (for `RDR2.exe`) and keep **V-Sync OFF** in the in-game menu for smooth flip-metered frame pacing without monitor flicker.
 - **In-Game DLSS Sharpness:** Set RDR2's DLSS Sharpness slider to **0** to avoid post-process edge shimmering on vegetation.
-- **Diagnostics:** Check `RDR2_DLSSG_Reflex2.log` next to `RDR2.exe` for Streamline initialization status, GPU feature capabilities, and captured NGX frame metadata.
+- **Diagnostics:** Check `RDR2_DLSS_FG.log` next to `RDR2.exe` for Streamline initialization status, GPU feature capabilities, and captured NGX frame metadata.
 - **Future Roadmap (NVIDIA Reflex 2 / Frame Warp):** Support for Reflex 2 (`sl.latewarp`) will be revisited once NVIDIA publicly releases the official Reflex 2 SDK headers (`sl_latewarp.h`) and matching runtime binaries.

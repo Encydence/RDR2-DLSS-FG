@@ -511,6 +511,19 @@ void StreamlineBridge::ApplyDLSSGOptions(
     const sl::Result r = fnDLSSGSetOptions_(mainViewport_, opts);
     status_.dlssgCurrentlyActive = allowDlssg && (r == sl::Result::eOk);
     status_.activeGeneratedFrames = status_.dlssgCurrentlyActive ? opts.numFramesToGenerate : 0;
+
+    uint32_t presented = 1;
+    if (status_.dlssgCurrentlyActive) {
+        presented = 1u + status_.activeGeneratedFrames;
+        if (fnDLSSGGetState_) {
+            sl::DLSSGState state{};
+            if (fnDLSSGGetState_(mainViewport_, state, nullptr) == sl::Result::eOk &&
+                state.numFramesActuallyPresented >= 1u) {
+                presented = state.numFramesActuallyPresented;
+            }
+        }
+    }
+    status_.framesPresentedPerNative = presented;
 }
 
 StreamlineRuntimeStatus StreamlineBridge::GetStatus() const {

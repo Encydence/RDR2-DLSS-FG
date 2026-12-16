@@ -1,0 +1,138 @@
+#include "camera/camera_bridge.h"
+#include "core/config.h"
+
+#include <cmath>
+
+namespace rdr2mod {
+
+namespace {
+
+constexpr float kPi = 3.14159265358979323846f;
+
+} // namespace
+
+CameraBridge& CameraBridge::Instance() {
+    static CameraBridge instance;
+    return instance;
+}
+
+sl::float4x4 CameraBridge::Identity() {
+    sl::float4x4 m{};
+    m.row[0].x = 1.0f;
+    m.row[1].y = 1.0f;
+    m.row[2].z = 1.0f;
+    m.row[3].w = 1.0f;
+    return m;
+}
+
+sl::float4x4 CameraBridge::BuildPerspectiveLH(float fovYRad, float aspect, float nearZ, float farZ, bool reversedZ) {
+    sl::float4x4 m{};
+    const float yScale = 1.0f / std::tan(fovYRad * 0.5f);
+    const float xScale = yScale / (aspect > 0.01f ? aspect : 1.7777f);
+
+    m.row[0].x = xScale;
+    m.row[1].y = yScale;
+    m.row[2].w = 1.0f;
+
+    if (reversedZ) {
+        // Reversed-Z [1..0] matching RAGE / RDR2 depth buffer
+        m.row[2].z = nearZ / (nearZ - farZ);
+        m.row[3].z = (nearZ * farZ) / (farZ - nearZ);
+    } else {
+        m.row[2].z = farZ / (farZ - nearZ);
+        m.row[3].z = (-nearZ * farZ) / (farZ - nearZ);
+    }
+    return m;
+}
+
+bool CameraBridge::Invert4x4(const sl::float4x4& m, sl::float4x4& outInv) {
+    float a[16] = {
+        m.row[0].x, m.row[0].y, m.row[0].z, m.row[0].w,
+        m.row[1].x, m.row[1].y, m.row[1].z, m.row[1].w,
+        m.row[2].x, m.row[2].y, m.row[2].z, m.row[2].w,
+        m.row[3].x, m.row[3].y, m.row[3].z, m.row[3].w,
+    };
+    float inv[16]{};
+
+    inv[0]  =  a[5]*a[10]*a[15] - a[5]*a[11]*a[14] - a[9]*a[6]*a[15] + a[9]*a[7]*a[14] + a[13]*a[6]*a[11] - a[13]*a[7]*a[10];
+    inv[4]  = -a[4]*a[10]*a[15] + a[4]*a[11]*a[14] + a[8]*a[6]*a[15] - a[8]*a[7]*a[14] - a[12]*a[6]*a[11] + a[12]*a[7]*a[10];
+    inv[8]  =  a[4]*a[9]*a[15]  - a[4]*a[11]*a[13] - a[8]*a[5]*a[15] + a[8]*a[7]*a[13] + a[12]*a[5]*a[11] - a[12]*a[7]*a[9];
+    inv[12] = -a[4]*a[9]*a[14]  + a[4]*a[10]*a[13] + a[8]*a[5]*a[14] - a[8]*a[6]*a[13] - a[12]*a[5]*a[10] + a[12]*a[6]*a[9];
+    inv[1]  = -a[1]*a[10]*a[15] + a[1]*a[11]*a[14] + a[9]*a[2]*a[15] - a[9]*a[3]*a[14] - a[13]*a[2]*a[11] + a[13]*a[3]*a[10];
+    inv[5]  =  a[0]*a[10]*a[15] - a[0]*a[11]*a[14] - a[8]*a[2]*a[15] + a[8]*a[3]*a[14] + a[12]*a[2]*a[11] - a[12]*a[3]*a[10];
+    inv[9]  = -a[0]*a[9]*a[15]  + a[0]*a[11]*a[13] + a[8]*a[1]*a[15] - a[8]*a[3]*a[13] - a[12]*a[1]*a[11] + a[12]*a[3]*a[9];
+    inv[13] =  a[0]*a[9]*a[14]  - a[0]*a[10]*a[13] - a[8]*a[1]*a[14] + a[8]*a[2]*a[13] + a[12]*a[1]*a[10] - a[12]*a[2]*a[9];
+    inv[2]  =  a[1]*a[6]*a[15]  - a[1]*a[7]*a[14]  - a[5]*a[2]*a[15] + a[5]*a[3]*a[14] + a[13]*a[2]*a[7]  - a[13]*a[3]*a[6];
+    inv[6]  = -a[0]*a[6]*a[15]  + a[0]*a[7]*a[14]  + a[4]*a[2]*a[15] - a[4]*a[3]*a[14] - a[12]*a[2]*a[7]  + a[12]*a[3]*a[6];
+    inv[10] =  a[0]*a[5]*a[15]  - a[0]*a[7]*a[13]  - a[4]*a[1]*a[15] + a[4]*a[3]*a[13] + a[12]*a[1]*a[7]  - a[12]*a[3]*a[5];
+    inv[14] = -a[0]*a[5]*a[14]  + a[0]*a[6]*a[13]  + a[4]*a[1]*a[14] - a[4]*a[2]*a[13] - a[12]*a[1]*a[6]  + a[12]*a[2]*a[5];
+    inv[3]  = -a[1]*a[6]*a[11]  + a[1]*a[7]*a[10]  + a[5]*a[2]*a[11] - a[5]*a[3]*a[10] - a[9]*a[2]*a[7]   + a[9]*a[3]*a[6];
+    inv[7]  =  a[0]*a[6]*a[11]  - a[0]*a[7]*a[10]  - a[4]*a[2]*a[11] + a[4]*a[3]*a[10] + a[8]*a[2]*a[7]   - a[8]*a[3]*a[6];
+    inv[11] = -a[0]*a[5]*a[11]  + a[0]*a[7]*a[9]   + a[4]*a[1]*a[11] - a[4]*a[3]*a[9]  - a[8]*a[1]*a[7]   + a[8]*a[3]*a[5];
+    inv[15] =  a[0]*a[5]*a[10]  - a[0]*a[6]*a[9]   - a[4]*a[1]*a[10] + a[4]*a[2]*a[9]  + a[8]*a[1]*a[6]   - a[8]*a[2]*a[5];
+
+    const float det = a[0]*inv[0] + a[1]*inv[4] + a[2]*inv[8] + a[3]*inv[12];
+    if (std::fabs(det) < 1e-8f) {
+        return false;
+    }
+
+    const float invDet = 1.0f / det;
+    for (int r = 0; r < 4; ++r) {
+        outInv.row[r].x = inv[r * 4 + 0] * invDet;
+        outInv.row[r].y = inv[r * 4 + 1] * invDet;
+        outInv.row[r].z = inv[r * 4 + 2] * invDet;
+        outInv.row[r].w = inv[r * 4 + 3] * invDet;
+    }
+    return true;
+}
+
+void CameraBridge::BuildFrameConstants(
+    const FrameResources& res,
+    uint32_t width,
+    uint32_t height,
+    sl::Constants& outConstants) const {
+    const ModConfig cfg = ConfigManager::Instance().GetSnapshot();
+    const float aspect = (width > 0 && height > 0) ? (static_cast<float>(width) / static_cast<float>(height)) : (16.0f / 9.0f);
+    const float fovYRad = cfg.verticalFovDegrees * (kPi / 180.0f);
+    const bool depthInv = res.validThisFrame ? res.depthInverted : cfg.depthInverted;
+
+    sl::float4x4 viewToClip = BuildPerspectiveLH(fovYRad, aspect, cfg.nearPlane, cfg.farPlane, depthInv);
+    sl::float4x4 clipToView = Identity();
+    Invert4x4(viewToClip, clipToView);
+
+    // RDR2 outputs NGX pixel-space motion vectors (Pixel +, +):
+    // convert to Streamline normalized [-1, 1] UV space by dividing by active render resolution.
+    const uint32_t mvNormW = res.renderWidth  > 0 ? res.renderWidth  : (res.mvecWidth  > 0 ? res.mvecWidth  : width);
+    const uint32_t mvNormH = res.renderHeight > 0 ? res.renderHeight : (res.mvecHeight > 0 ? res.mvecHeight : height);
+    const float slMvScaleX = (mvNormW > 0) ? (res.mvScaleX / static_cast<float>(mvNormW)) : res.mvScaleX;
+    const float slMvScaleY = (mvNormH > 0) ? (res.mvScaleY / static_cast<float>(mvNormH)) : res.mvScaleY;
+
+    outConstants = sl::Constants{};
+    outConstants.cameraViewToClip = viewToClip;
+    outConstants.clipToCameraView = clipToView;
+    outConstants.clipToLensClip = Identity();
+    outConstants.clipToPrevClip = Identity();
+    outConstants.prevClipToClip = Identity();
+
+    outConstants.jitterOffset = {res.jitterX, res.jitterY};
+    outConstants.mvecScale = {slMvScaleX, slMvScaleY};
+    outConstants.cameraPinholeOffset = {0.0f, 0.0f};
+    outConstants.cameraPos   = {0.0f, 0.0f, 0.0f};
+    outConstants.cameraUp    = {0.0f, 1.0f, 0.0f};
+    outConstants.cameraRight = {1.0f, 0.0f, 0.0f};
+    outConstants.cameraFwd   = {0.0f, 0.0f, 1.0f};
+
+    outConstants.cameraNear = cfg.nearPlane;
+    outConstants.cameraFar = cfg.farPlane;
+    outConstants.cameraFOV = fovYRad;
+    outConstants.cameraAspectRatio = aspect;
+    outConstants.depthInverted = depthInv ? sl::Boolean::eTrue : sl::Boolean::eFalse;
+    outConstants.cameraMotionIncluded = sl::Boolean::eTrue;
+    outConstants.motionVectors3D = sl::Boolean::eFalse;
+    outConstants.reset = res.reset ? sl::Boolean::eTrue : sl::Boolean::eFalse;
+    outConstants.orthographicProjection = sl::Boolean::eFalse;
+    outConstants.motionVectorsDilated = res.mvLowRes ? sl::Boolean::eFalse : sl::Boolean::eTrue;
+    outConstants.motionVectorsJittered = res.mvJittered ? sl::Boolean::eTrue : sl::Boolean::eFalse;
+}
+
+} // namespace rdr2mod

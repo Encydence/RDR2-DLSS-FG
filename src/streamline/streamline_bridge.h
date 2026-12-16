@@ -58,6 +58,7 @@ struct StreamlineRuntimeStatus {
     bool pclSupported = false;
     uint32_t maxGeneratedFrames = 1;
     uint32_t activeGeneratedFrames = 0;
+    uint32_t framesPresentedPerNative = 1;
     bool dlssgCurrentlyActive = false;
 };
 

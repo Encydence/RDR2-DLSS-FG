@@ -20,6 +20,7 @@ public:
     void Shutdown();
 
     void ShowNotification(const std::string& message, uint32_t durationMs = 3800);
+    void UpdateFps(float nativeFps, float fgFps);
     void TogglePinned();
     void SetPinned(bool pinned);
     bool IsPinned() const { return pinned_.load(); }
@@ -37,8 +38,11 @@ private:
     std::atomic<bool> pinned_{false};
     std::atomic<HWND> gameHwnd_{nullptr};
     std::atomic<uint64_t> visibleUntilTick_{0};
+    std::atomic<uint64_t> toastUntilTick_{0};
     std::atomic<bool> dirty_{true};
     std::atomic<float> uiScale_{1.0f};
+    std::atomic<float> nativeFps_{0.0f};
+    std::atomic<float> fgFps_{0.0f};
 
     std::string lastBannerText_;
     std::thread uiThread_;

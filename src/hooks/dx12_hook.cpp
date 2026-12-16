@@ -3,7 +3,7 @@
 #include "core/config.h"
 #include "core/hotkeys.h"
 #include "core/logger.h"
-#include "reflex2/camera_bridge.h"
+#include "camera/camera_bridge.h"
 #include "streamline/streamline_bridge.h"
 #include "ui/osd_overlay.h"
 
@@ -12,6 +12,7 @@
 #endif
 
 #include <wrl/client.h>
+#include <algorithm>
 
 namespace rdr2mod {
 
@@ -401,6 +402,33 @@ void DX12Hook::PrePresentCommon(IDXGISwapChain* swapChain) {
 void DX12Hook::PostPresentCommon() {
     auto& sl = StreamlineBridge::Instance();
     sl.MarkPresentEnd();
+
+    // Update smoothed native & post-FG FPS counters (~350ms sampling window)
+    if (qpcFreq_ == 0) {
+        LARGE_INTEGER freq{};
+        QueryPerformanceFrequency(&freq);
+        qpcFreq_ = freq.QuadPart;
+    }
+    LARGE_INTEGER nowQpc{};
+    QueryPerformanceCounter(&nowQpc);
+    if (fpsWindowStartQpc_ == 0) {
+        fpsWindowStartQpc_ = nowQpc.QuadPart;
+    }
+    ++fpsWindowFrames_;
+    const auto slStatus = sl.GetStatus();
+    const uint32_t mult = slStatus.dlssgCurrentlyActive ? std::max<uint32_t>(1u, slStatus.framesPresentedPerNative) : 1u;
+    fpsWindowPresentedSum_ += static_cast<double>(mult);
+
+    const double elapsedSec = static_cast<double>(nowQpc.QuadPart - fpsWindowStartQpc_) /
+                              static_cast<double>(qpcFreq_ > 0 ? qpcFreq_ : 1);
+    if (elapsedSec >= 0.35 && fpsWindowFrames_ > 0) {
+        const float nativeFps = static_cast<float>(static_cast<double>(fpsWindowFrames_) / elapsedSec);
+        const float fgFps = static_cast<float>(fpsWindowPresentedSum_ / elapsedSec);
+        OsdOverlay::Instance().UpdateFps(nativeFps, fgFps);
+        fpsWindowStartQpc_ = nowQpc.QuadPart;
+        fpsWindowFrames_ = 0;
+        fpsWindowPresentedSum_ = 0.0;
+    }
 
     // Advance to the next frame token, run Reflex Sleep at start of frame N+1, then mark SimulationStart
     const uint32_t nextFrameIdx = frameCounter_.fetch_add(1) + 1;

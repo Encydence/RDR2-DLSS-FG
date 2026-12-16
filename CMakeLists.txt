@@ -1,16 +1,16 @@
 cmake_minimum_required(VERSION 3.24)
-project(RDR2_DLSSG_Reflex2 VERSION 1.0.0 LANGUAGES CXX)
+project(RDR2_DLSS_FG VERSION 1.0.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 if(NOT WIN32 OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
-    message(FATAL_ERROR "RDR2-DLSSG-Reflex2 requires 64-bit Windows (x64).")
+    message(FATAL_ERROR "RDR2-DLSS-FG requires 64-bit Windows (x64).")
 endif()
 
 option(BUILD_DXGI_PROXY "Build as dxgi.dll proxy (recommended for early Streamline interposition)" ON)
-option(BUILD_ASI_PLUGIN "Also build as RDR2_DLSSG_Reflex2.asi plugin for Ultimate ASI Loader" ON)
+option(BUILD_ASI_PLUGIN "Also build as RDR2_DLSS_FG.asi plugin for Ultimate ASI Loader" ON)
 option(FETCH_MINHOOK "Fetch MinHook automatically via CMake FetchContent" ON)
 option(USE_OFFICIAL_STREAMLINE_SDK "Use official NVIDIA Streamline SDK headers from STREAMLINE_SDK_DIR" OFF)
 set(STREAMLINE_SDK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/external/Streamline" CACHE PATH "Path to NVIDIA-RTX/Streamline repository root")
@@ -39,7 +39,7 @@ set(MOD_SOURCES
     src/hooks/dx12_hook.cpp
     src/hooks/ngx_interceptor.cpp
     src/hooks/resource_capture.cpp
-    src/reflex2/camera_bridge.cpp
+    src/camera/camera_bridge.cpp
     src/ui/osd_overlay.cpp
 )
 
@@ -54,7 +54,7 @@ set(MOD_HEADERS
     src/hooks/dx12_hook.h
     src/hooks/ngx_interceptor.h
     src/hooks/resource_capture.h
-    src/reflex2/camera_bridge.h
+    src/camera/camera_bridge.h
     src/ui/osd_overlay.h
 )
 
@@ -69,7 +69,7 @@ function(configure_mod_target target_name)
         message(STATUS "[${target_name}] Using official Streamline SDK headers from: ${STREAMLINE_SDK_DIR}/include")
     else()
         target_compile_definitions(${target_name} PRIVATE RDR2_USE_OFFICIAL_SL_HEADERS=0)
-        message(STATUS "[${target_name}] Using built-in Streamline 2.7+/Reflex 2 ABI-compatible header layer")
+        message(STATUS "[${target_name}] Using built-in Streamline 2.7+ ABI-compatible header layer")
     endif()
 
     target_compile_definitions(${target_name} PRIVATE
@@ -122,7 +122,7 @@ if(BUILD_ASI_PLUGIN)
         ${MOD_HEADERS}
     )
     set_target_properties(rdr2_asi PROPERTIES
-        OUTPUT_NAME "RDR2_DLSSG_Reflex2"
+        OUTPUT_NAME "RDR2_DLSS_FG"
         SUFFIX ".asi"
     )
     target_compile_definitions(rdr2_asi PRIVATE RDR2_BUILD_AS_DXGI_PROXY=0)

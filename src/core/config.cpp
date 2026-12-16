@@ -132,7 +132,7 @@ bool ConfigManager::SaveUnlocked() const {
     ok &= WriteUInt(L"Reflex", L"Mode", static_cast<uint32_t>(config_.reflexMode), iniPath_);
 
     if (ok) {
-        LOG_DEBUG("Persisted user settings to RDR2_DLSSG_Reflex2.ini.");
+        LOG_DEBUG("Persisted user settings to RDR2_DLSS_FG.ini.");
     } else {
         LOG_WARN("Failed to persist settings to '%ls' (error=%lu).", iniPath_.c_str(), GetLastError());
     }

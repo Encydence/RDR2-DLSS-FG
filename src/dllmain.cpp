@@ -30,12 +30,12 @@ std::wstring GetModuleDirectory(HMODULE mod) {
 
 void InitializeRuntimeInternal() {
     const std::wstring baseDir = GetModuleDirectory(g_selfModule);
-    const std::wstring logPath = (std::filesystem::path(baseDir) / L"RDR2_DLSSG_Reflex2.log").wstring();
-    const std::wstring iniPath = (std::filesystem::path(baseDir) / L"RDR2_DLSSG_Reflex2.ini").wstring();
+    const std::wstring logPath = (std::filesystem::path(baseDir) / L"RDR2_DLSS_FG.log").wstring();
+    std::wstring iniPath = (std::filesystem::path(baseDir) / L"RDR2_DLSS_FG.ini").wstring();
 
     rdr2mod::Logger::Instance().Init(logPath, rdr2mod::LogLevel::Info);
     LOG_INFO("==========================================================");
-    LOG_INFO("RDR2 DLSS Frame Generation + Reflex Mod v1.0.0 starting");
+    LOG_INFO("RDR2-DLSS-FG v1.0.0 starting");
     LOG_INFO("Module directory: %ls", baseDir.c_str());
     LOG_INFO("Build mode: %s", (RDR2_BUILD_AS_DXGI_PROXY ? "dxgi.dll proxy" : "ASI plugin"));
     LOG_INFO("==========================================================");
@@ -68,7 +68,7 @@ DWORD WINAPI AsiBootstrapThread(LPVOID) {
 #endif
 
 void ShutdownMod() {
-    LOG_INFO("RDR2 DLSS-G + Reflex Mod shutting down...");
+    LOG_INFO("RDR2-DLSS-FG shutting down...");
     rdr2mod::OsdOverlay::Instance().Shutdown();
     rdr2mod::NGXInterceptor::Instance().Shutdown();
     rdr2mod::DX12Hook::Instance().Shutdown();

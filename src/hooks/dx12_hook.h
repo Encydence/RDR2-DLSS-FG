@@ -113,6 +113,12 @@ private:
     uint32_t backbufferCount_ = 2;
     DXGI_FORMAT backbufferFormat_ = DXGI_FORMAT_R8G8B8A8_UNORM;
 
+    // Native & post-FG FPS sampling window (Present thread)
+    int64_t qpcFreq_ = 0;
+    int64_t fpsWindowStartQpc_ = 0;
+    uint32_t fpsWindowFrames_ = 0;
+    double fpsWindowPresentedSum_ = 0.0;
+
     PFN_CreateDXGIFactory1 origCreateDXGIFactory1_ = nullptr;
     PFN_CreateDXGIFactory2 origCreateDXGIFactory2_ = nullptr;
     PFN_D3D12CreateDevice origD3D12CreateDevice_ = nullptr;

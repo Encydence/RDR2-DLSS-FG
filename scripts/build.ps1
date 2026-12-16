@@ -36,20 +36,20 @@ if ($UseOfficialStreamlineSdk) {
 Write-Host "Configuring CMake ($Configuration, x64)..."
 & cmake @cmakeArgs
 
-Write-Host "Building dxgi.dll and RDR2_DLSSG_Reflex2.asi..."
+Write-Host "Building dxgi.dll and RDR2_DLSS_FG.asi..."
 & cmake --build $BuildDir --config $Configuration --parallel
 
 $OutDir = Join-Path $BuildDir $Configuration
 $DistDir = Join-Path $RepoRoot "dist"
 New-Item -ItemType Directory -Force -Path $DistDir | Out-Null
 
-foreach ($artifact in @("dxgi.dll", "RDR2_DLSSG_Reflex2.asi")) {
+foreach ($artifact in @("dxgi.dll", "RDR2_DLSS_FG.asi")) {
     $src = Join-Path $OutDir $artifact
     if (Test-Path $src) {
         Copy-Item -Force $src (Join-Path $DistDir $artifact)
     }
 }
-Copy-Item -Force (Join-Path $RepoRoot "config\RDR2_DLSSG_Reflex2.ini") (Join-Path $DistDir "RDR2_DLSSG_Reflex2.ini")
+Copy-Item -Force (Join-Path $RepoRoot "config\RDR2_DLSS_FG.ini") (Join-Path $DistDir "RDR2_DLSS_FG.ini")
 
 Write-Host ""
 Write-Host "Build complete! Distributable files are ready in: $DistDir"
