@@ -21,9 +21,12 @@ if(FETCH_MINHOOK)
     FetchContent_Declare(
         minhook
         GIT_REPOSITORY https://github.com/TsudaKageyu/minhook.git
-        GIT_TAG        v1.3.3
+        GIT_TAG        v1.3.4
     )
     FetchContent_MakeAvailable(minhook)
+    if(NOT TARGET minhook)
+        message(FATAL_ERROR "MinHook target was not created! Cannot build hooks without MinHook.")
+    endif()
 endif()
 
 set(MOD_SOURCES
@@ -38,6 +41,7 @@ set(MOD_SOURCES
     src/hooks/resource_capture.cpp
     src/reflex2/camera_bridge.cpp
     src/reflex2/raw_input_hook.cpp
+    src/ui/osd_overlay.cpp
 )
 
 set(MOD_HEADERS
@@ -53,6 +57,7 @@ set(MOD_HEADERS
     src/hooks/resource_capture.h
     src/reflex2/camera_bridge.h
     src/reflex2/raw_input_hook.h
+    src/ui/osd_overlay.h
 )
 
 function(configure_mod_target target_name)
@@ -86,6 +91,7 @@ function(configure_mod_target target_name)
         dxgi
         dxguid
         user32
+        gdi32
         advapi32
         psapi
     )

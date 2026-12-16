@@ -6,6 +6,7 @@
 #include "reflex2/camera_bridge.h"
 #include "reflex2/raw_input_hook.h"
 #include "streamline/streamline_bridge.h"
+#include "ui/osd_overlay.h"
 
 #if defined(RDR2_HAS_MINHOOK) && RDR2_HAS_MINHOOK
 #include <MinHook.h>
@@ -18,6 +19,7 @@ namespace rdr2mod {
 namespace {
 
 // Standard COM vtable indices for DXGI / D3D12 interfaces
+constexpr size_t kVTableIdx_IDXGIFactory_CreateSwapChain         = 10;
 constexpr size_t kVTableIdx_IDXGIFactory2_CreateSwapChainForHwnd = 15;
 constexpr size_t kVTableIdx_IDXGISwapChain_Present               = 8;
 constexpr size_t kVTableIdx_IDXGISwapChain_ResizeBuffers         = 13;
@@ -119,32 +121,42 @@ void DX12Hook::HookFactoryVtable(IDXGIFactory2* factory) {
     }
 
 #if defined(RDR2_HAS_MINHOOK) && RDR2_HAS_MINHOOK
-    void* target = GetVTableEntry(factory, kVTableIdx_IDXGIFactory2_CreateSwapChainForHwnd);
-    if (target && MH_CreateHook(target, &Hooked_CreateSwapChainForHwnd, reinterpret_cast<void**>(&origCreateSwapChainForHwnd_)) == MH_OK) {
-        MH_EnableHook(target);
+    void* targetLegacy = GetVTableEntry(factory, kVTableIdx_IDXGIFactory_CreateSwapChain);
+    if (targetLegacy && MH_CreateHook(targetLegacy, &Hooked_CreateSwapChain, reinterpret_cast<void**>(&origCreateSwapChain_)) == MH_OK) {
+        MH_EnableHook(targetLegacy);
+        LOG_INFO("Hooked IDXGIFactory::CreateSwapChain.");
+    }
+
+    void* targetHwnd = GetVTableEntry(factory, kVTableIdx_IDXGIFactory2_CreateSwapChainForHwnd);
+    if (targetHwnd && MH_CreateHook(targetHwnd, &Hooked_CreateSwapChainForHwnd, reinterpret_cast<void**>(&origCreateSwapChainForHwnd_)) == MH_OK) {
+        MH_EnableHook(targetHwnd);
         LOG_INFO("Hooked IDXGIFactory2::CreateSwapChainForHwnd.");
     }
 #endif
 }
 
-void DX12Hook::HookSwapChainVtable(IDXGISwapChain1* swapChain) {
+void DX12Hook::HookSwapChainVtable(IDXGISwapChain* swapChain) {
     if (!swapChain || swapChainHooked_.exchange(true)) {
         return;
     }
 
 #if defined(RDR2_HAS_MINHOOK) && RDR2_HAS_MINHOOK
     void* pPresent = GetVTableEntry(swapChain, kVTableIdx_IDXGISwapChain_Present);
-    void* pPresent1 = GetVTableEntry(swapChain, kVTableIdx_IDXGISwapChain1_Present1);
     void* pResize = GetVTableEntry(swapChain, kVTableIdx_IDXGISwapChain_ResizeBuffers);
 
     if (pPresent && MH_CreateHook(pPresent, &Hooked_Present, reinterpret_cast<void**>(&origPresent_)) == MH_OK) {
         MH_EnableHook(pPresent);
     }
-    if (pPresent1 && MH_CreateHook(pPresent1, &Hooked_Present1, reinterpret_cast<void**>(&origPresent1_)) == MH_OK) {
-        MH_EnableHook(pPresent1);
-    }
     if (pResize && MH_CreateHook(pResize, &Hooked_ResizeBuffers, reinterpret_cast<void**>(&origResizeBuffers_)) == MH_OK) {
         MH_EnableHook(pResize);
+    }
+
+    Microsoft::WRL::ComPtr<IDXGISwapChain1> sc1;
+    if (SUCCEEDED(swapChain->QueryInterface(IID_PPV_ARGS(&sc1))) && sc1) {
+        void* pPresent1 = GetVTableEntry(sc1.Get(), kVTableIdx_IDXGISwapChain1_Present1);
+        if (pPresent1 && MH_CreateHook(pPresent1, &Hooked_Present1, reinterpret_cast<void**>(&origPresent1_)) == MH_OK) {
+            MH_EnableHook(pPresent1);
+        }
     }
     LOG_INFO("Hooked IDXGISwapChain Present / Present1 / ResizeBuffers.");
 #endif
@@ -212,6 +224,80 @@ HRESULT WINAPI DX12Hook::Hooked_D3D12CreateDevice(
     return hr;
 }
 
+void DX12Hook::OnSwapChainCreated(
+    IUnknown* pDevice,
+    HWND hWnd,
+    uint32_t width,
+    uint32_t height,
+    uint32_t bufferCount,
+    DXGI_FORMAT format,
+    IDXGISwapChain** ppSwapChain) {
+    if (pDevice) {
+        Microsoft::WRL::ComPtr<ID3D12CommandQueue> queue;
+        if (SUCCEEDED(pDevice->QueryInterface(IID_PPV_ARGS(&queue))) && queue) {
+            if (queue->GetDesc().Type == D3D12_COMMAND_LIST_TYPE_DIRECT) {
+                directQueue_ = queue.Get();
+                HookCommandQueueVtable(queue.Get());
+            }
+        }
+    }
+
+    if (!ppSwapChain || !*ppSwapChain) {
+        return;
+    }
+
+    if (hWnd) {
+        gameHwnd_.store(hWnd);
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        backbufferWidth_ = width;
+        backbufferHeight_ = height;
+        backbufferCount_ = bufferCount > 0 ? bufferCount : 2;
+        backbufferFormat_ = format;
+        LOG_INFO("SwapChain created: %ux%u, buffers=%u, format=%d, HWND=%p.",
+                 width, height, bufferCount, static_cast<int>(format), hWnd);
+    }
+
+    // Upgrade swapchain only if not already wrapped by Streamline's proxy factory
+    void* nativeSc = nullptr;
+    if (!StreamlineBridge::Instance().GetNativeInterface(*ppSwapChain, &nativeSc) || !nativeSc) {
+        void* scPtr = *ppSwapChain;
+        if (StreamlineBridge::Instance().UpgradeInterface(&scPtr)) {
+            *ppSwapChain = static_cast<IDXGISwapChain*>(scPtr);
+            LOG_INFO("Upgraded IDXGISwapChain via Streamline.");
+        }
+    } else {
+        LOG_INFO("IDXGISwapChain is already a Streamline proxy swapchain.");
+    }
+
+    HookSwapChainVtable(*ppSwapChain);
+    if (hWnd) {
+        RawInputHook::Instance().AttachToWindow(hWnd);
+        OsdOverlay::Instance().AttachToGameWindow(hWnd);
+        OsdOverlay::Instance().ShowNotification("Mod aktywny (DX12)");
+    }
+}
+
+HRESULT STDMETHODCALLTYPE DX12Hook::Hooked_CreateSwapChain(
+    IDXGIFactory* selfFactory,
+    IUnknown* pDevice,
+    DXGI_SWAP_CHAIN_DESC* pDesc,
+    IDXGISwapChain** ppSwapChain) {
+    auto& self = Instance();
+    const HRESULT hr = self.origCreateSwapChain_(selfFactory, pDevice, pDesc, ppSwapChain);
+    if (SUCCEEDED(hr) && ppSwapChain && *ppSwapChain) {
+        HWND hwnd = pDesc ? pDesc->OutputWindow : nullptr;
+        uint32_t w = pDesc ? pDesc->BufferDesc.Width : 0;
+        uint32_t h = pDesc ? pDesc->BufferDesc.Height : 0;
+        uint32_t count = pDesc ? pDesc->BufferCount : 2;
+        DXGI_FORMAT fmt = pDesc ? pDesc->BufferDesc.Format : DXGI_FORMAT_R8G8B8A8_UNORM;
+        self.OnSwapChainCreated(pDevice, hwnd, w, h, count, fmt, ppSwapChain);
+    }
+    return hr;
+}
+
 HRESULT STDMETHODCALLTYPE DX12Hook::Hooked_CreateSwapChainForHwnd(
     IDXGIFactory2* selfFactory,
     IUnknown* pDevice,
@@ -222,42 +308,17 @@ HRESULT STDMETHODCALLTYPE DX12Hook::Hooked_CreateSwapChainForHwnd(
     IDXGISwapChain1** ppSwapChain) {
     auto& self = Instance();
 
-    if (pDevice) {
-        Microsoft::WRL::ComPtr<ID3D12CommandQueue> queue;
-        if (SUCCEEDED(pDevice->QueryInterface(IID_PPV_ARGS(&queue))) && queue) {
-            if (queue->GetDesc().Type == D3D12_COMMAND_LIST_TYPE_DIRECT) {
-                self.directQueue_ = queue.Get();
-                self.HookCommandQueueVtable(queue.Get());
-            }
-        }
-    }
-
     const HRESULT hr = self.origCreateSwapChainForHwnd_(
         selfFactory, pDevice, hWnd, pDesc, pFullscreenDesc, pRestrictToOutput, ppSwapChain);
 
     if (SUCCEEDED(hr) && ppSwapChain && *ppSwapChain) {
-        self.gameHwnd_.store(hWnd);
-
-        if (pDesc) {
-            std::lock_guard<std::mutex> lock(self.mutex_);
-            self.backbufferWidth_ = pDesc->Width;
-            self.backbufferHeight_ = pDesc->Height;
-            self.backbufferCount_ = pDesc->BufferCount;
-            self.backbufferFormat_ = pDesc->Format;
-            LOG_INFO("SwapChain created: %ux%u, buffers=%u, format=%d, HWND=%p.",
-                     pDesc->Width, pDesc->Height, pDesc->BufferCount,
-                     static_cast<int>(pDesc->Format), hWnd);
-        }
-
-        // Upgrade swapchain so Streamline DLSS-G / Latewarp can present interpolated/warped frames.
-        void* scPtr = *ppSwapChain;
-        if (StreamlineBridge::Instance().UpgradeInterface(&scPtr)) {
-            *ppSwapChain = static_cast<IDXGISwapChain1*>(scPtr);
-            LOG_INFO("Upgraded IDXGISwapChain1 via Streamline.");
-        }
-
-        self.HookSwapChainVtable(*ppSwapChain);
-        RawInputHook::Instance().AttachToWindow(hWnd);
+        IDXGISwapChain* baseSc = *ppSwapChain;
+        uint32_t w = pDesc ? pDesc->Width : 0;
+        uint32_t h = pDesc ? pDesc->Height : 0;
+        uint32_t count = pDesc ? pDesc->BufferCount : 2;
+        DXGI_FORMAT fmt = pDesc ? pDesc->Format : DXGI_FORMAT_R8G8B8A8_UNORM;
+        self.OnSwapChainCreated(pDevice, hWnd, w, h, count, fmt, &baseSc);
+        *ppSwapChain = static_cast<IDXGISwapChain1*>(baseSc);
     }
 
     return hr;

@@ -2,8 +2,10 @@
 #include "core/config.h"
 #include "core/logger.h"
 #include "streamline/streamline_bridge.h"
+#include "ui/osd_overlay.h"
 
 #include <Windows.h>
+#include <cstdio>
 
 namespace rdr2mod {
 
@@ -26,12 +28,25 @@ void HotkeyManager::Poll() {
         return;
     }
 
+    if (WasJustPressed(cfg.vkToggleOsd, prevToggleOsd_)) {
+        OsdOverlay::Instance().TogglePinned();
+        LOG_INFO("[Hotkey] OSD pinned -> %s", OsdOverlay::Instance().IsPinned() ? "ON" : "OFF");
+    }
+
     if (WasJustPressed(cfg.vkToggleDlssg, prevToggleDlssg_)) {
         cfg.dlssgMode = (cfg.dlssgMode == DLSSGModeSetting::Off)
                             ? DLSSGModeSetting::On
                             : DLSSGModeSetting::Off;
         ConfigManager::Instance().Update(cfg);
         LOG_INFO("[Hotkey] DLSS Frame Generation -> %s", ToString(cfg.dlssgMode));
+
+        char msg[96]{};
+        if (cfg.dlssgMode == DLSSGModeSetting::Off) {
+            std::snprintf(msg, sizeof(msg), "DLSS Frame Gen: OFF");
+        } else {
+            std::snprintf(msg, sizeof(msg), "DLSS Frame Gen: ON (%ux)", cfg.numFramesToGenerate + 1u);
+        }
+        OsdOverlay::Instance().ShowNotification(msg);
     }
 
     if (WasJustPressed(cfg.vkCycleMfg, prevCycleMfg_)) {
@@ -41,6 +56,11 @@ void HotkeyManager::Poll() {
         ConfigManager::Instance().Update(cfg);
         LOG_INFO("[Hotkey] DLSS-G Multiplier -> %ux (numFramesToGenerate=%u, max=%u)",
                  cfg.numFramesToGenerate + 1u, cfg.numFramesToGenerate, maxGen);
+
+        char msg[96]{};
+        std::snprintf(msg, sizeof(msg), "DLSS-G Mnoznik: %ux (max %ux)",
+                      cfg.numFramesToGenerate + 1u, maxGen + 1u);
+        OsdOverlay::Instance().ShowNotification(msg);
     }
 
     if (WasJustPressed(cfg.vkCycleReflexMode, prevCycleReflex_)) {
@@ -48,11 +68,16 @@ void HotkeyManager::Poll() {
         cfg.reflexMode = static_cast<ReflexModeSetting>(next);
         ConfigManager::Instance().Update(cfg);
         LOG_INFO("[Hotkey] Reflex Mode -> %s", ToString(cfg.reflexMode));
+
+        char msg[128]{};
+        std::snprintf(msg, sizeof(msg), "Reflex -> %s", ToString(cfg.reflexMode));
+        OsdOverlay::Instance().ShowNotification(msg);
     }
 
     if (WasJustPressed(cfg.vkReloadConfig, prevReload_)) {
         ConfigManager::Instance().Reload();
         LOG_INFO("[Hotkey] Reloaded RDR2_DLSSG_Reflex2.ini");
+        OsdOverlay::Instance().ShowNotification("Przeladowano RDR2_DLSSG_Reflex2.ini");
     }
 }
 

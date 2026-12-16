@@ -58,6 +58,7 @@ struct ModConfig {
     int32_t cameraRipInstructionLen = 7;
 
     // Hotkeys (Win32 VK_* codes)
+    uint32_t vkToggleOsd = 0x77;         // VK_F8
     uint32_t vkToggleDlssg = 0x78;       // VK_F9
     uint32_t vkCycleMfg = 0x79;          // VK_F10
     uint32_t vkCycleReflexMode = 0x7A;   // VK_F11

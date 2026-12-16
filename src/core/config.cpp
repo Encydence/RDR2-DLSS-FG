@@ -92,6 +92,7 @@ bool ConfigManager::Load(const std::wstring& iniPath) {
     cfg.cameraRipOffset = ReadInt(L"CameraScanner", L"RipOffset", 3, iniPath_);
     cfg.cameraRipInstructionLen = ReadInt(L"CameraScanner", L"RipInstructionLength", 7, iniPath_);
 
+    cfg.vkToggleOsd = static_cast<uint32_t>(ReadInt(L"Hotkeys", L"ToggleOSD", VK_F8, iniPath_));
     cfg.vkToggleDlssg = static_cast<uint32_t>(ReadInt(L"Hotkeys", L"ToggleDLSSG", VK_F9, iniPath_));
     cfg.vkCycleMfg = static_cast<uint32_t>(ReadInt(L"Hotkeys", L"CycleMFG", VK_F10, iniPath_));
     cfg.vkCycleReflexMode = static_cast<uint32_t>(ReadInt(L"Hotkeys", L"CycleReflexMode", VK_F11, iniPath_));

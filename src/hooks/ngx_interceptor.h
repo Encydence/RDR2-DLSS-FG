@@ -9,6 +9,8 @@
 #include <cstdint>
 #include <mutex>
 
+struct ID3D11Resource;
+
 namespace rdr2mod {
 
 // Hooks RDR2's native NVIDIA NGX D3D12 DLSS path (_nvngx.dll) to extract the
@@ -29,16 +31,41 @@ public:
     void ResetCapturePool();
 
     bool IsHooked() const { return hooked_.load(); }
+    bool HasCapturedFrames() const { return capturedCount_.load() > 0; }
 
 private:
     NGXInterceptor() = default;
 
-    // Minimal NGX C ABI types (matching nvsdk_ngx_defs.h / nvsdk_ngx_params.h)
     using NVSDK_NGX_Result = uint32_t;
-    struct NVSDK_NGX_Parameter;
     struct NVSDK_NGX_Handle;
 
-    static constexpr NVSDK_NGX_Result kNGXResultSuccess = 0x1;
+    // Exact C++ virtual interface from NVIDIA nvsdk_ngx_params.h (MSVC x64 vtable ABI)
+    struct NVSDK_NGX_Parameter {
+        virtual void Set(const char* InName, unsigned long long InValue) = 0;
+        virtual void Set(const char* InName, float InValue) = 0;
+        virtual void Set(const char* InName, double InValue) = 0;
+        virtual void Set(const char* InName, unsigned int InValue) = 0;
+        virtual void Set(const char* InName, int InValue) = 0;
+        virtual void Set(const char* InName, ID3D11Resource* InValue) = 0;
+        virtual void Set(const char* InName, ID3D12Resource* InValue) = 0;
+        virtual void Set(const char* InName, void* InValue) = 0;
+
+        virtual NVSDK_NGX_Result Get(const char* InName, unsigned long long* OutValue) const = 0;
+        virtual NVSDK_NGX_Result Get(const char* InName, float* OutValue) const = 0;
+        virtual NVSDK_NGX_Result Get(const char* InName, double* OutValue) const = 0;
+        virtual NVSDK_NGX_Result Get(const char* InName, unsigned int* OutValue) const = 0;
+        virtual NVSDK_NGX_Result Get(const char* InName, int* OutValue) const = 0;
+        virtual NVSDK_NGX_Result Get(const char* InName, ID3D11Resource** OutValue) const = 0;
+        virtual NVSDK_NGX_Result Get(const char* InName, ID3D12Resource** OutValue) const = 0;
+        virtual NVSDK_NGX_Result Get(const char* InName, void** OutValue) const = 0;
+
+        virtual void Reset() = 0;
+    };
+
+    static bool NGXSucceeded(NVSDK_NGX_Result r) {
+        return (r & 0xFFF00000u) != 0xBAD00000u;
+    }
+
     static constexpr uint32_t kNGXFeatureSuperSampling = 1;
     static constexpr int kDLSSFlagDepthInverted = 1 << 2;
     static constexpr int kDLSSFlagMVLowRes      = 1 << 3;
@@ -55,11 +82,6 @@ private:
         const NVSDK_NGX_Handle*,
         const NVSDK_NGX_Parameter*,
         void*);
-
-    using PFN_ParamGetD3D12Resource = NVSDK_NGX_Result(__cdecl*)(const NVSDK_NGX_Parameter*, const char*, ID3D12Resource**);
-    using PFN_ParamGetF = NVSDK_NGX_Result(__cdecl*)(const NVSDK_NGX_Parameter*, const char*, float*);
-    using PFN_ParamGetI = NVSDK_NGX_Result(__cdecl*)(const NVSDK_NGX_Parameter*, const char*, int*);
-    using PFN_ParamGetUI = NVSDK_NGX_Result(__cdecl*)(const NVSDK_NGX_Parameter*, const char*, uint32_t*);
 
     static NVSDK_NGX_Result __cdecl Hooked_CreateFeature(
         ID3D12GraphicsCommandList* cmdList,
@@ -79,19 +101,15 @@ private:
         const NVSDK_NGX_Handle* handle,
         const NVSDK_NGX_Parameter* params);
 
-    bool HookNGXModule(HMODULE ngxModule);
+    bool HookNGXModule(HMODULE ngxModule, const wchar_t* moduleName);
 
     std::mutex mutex_;
     std::atomic<bool> hooked_{false};
+    std::atomic<uint64_t> capturedCount_{0};
     HMODULE ngxModule_ = nullptr;
 
     PFN_CreateFeature origCreateFeature_ = nullptr;
     PFN_EvaluateFeature origEvaluateFeature_ = nullptr;
-
-    PFN_ParamGetD3D12Resource fnGetResource_ = nullptr;
-    PFN_ParamGetF fnGetF_ = nullptr;
-    PFN_ParamGetI fnGetI_ = nullptr;
-    PFN_ParamGetUI fnGetUI_ = nullptr;
 
     const NVSDK_NGX_Handle* dlssHandle_ = nullptr;
     bool featureDepthInverted_ = true;

@@ -25,6 +25,7 @@ void NGXInterceptor::Shutdown() {
     latestResources_ = {};
     dlssHandle_ = nullptr;
     hooked_.store(false);
+    capturedCount_.store(0);
 }
 
 void NGXInterceptor::ResetCapturePool() {
@@ -38,7 +39,7 @@ void NGXInterceptor::TryAttachToLoadedNGX() {
         return;
     }
 
-    // RDR2 loads NVIDIA's driver-side _nvngx.dll (or local nvngx_dlss.dll shim).
+    // RDR2 loads NVIDIA's driver-side _nvngx.dll (from DriverStore) or a local nvngx.dll shim.
     const wchar_t* candidates[] = {
         L"_nvngx.dll",
         L"nvngx.dll",
@@ -46,46 +47,44 @@ void NGXInterceptor::TryAttachToLoadedNGX() {
 
     for (const wchar_t* name : candidates) {
         HMODULE mod = GetModuleHandleW(name);
-        if (mod && HookNGXModule(mod)) {
+        if (mod && HookNGXModule(mod, name)) {
             return;
         }
     }
 }
 
-bool NGXInterceptor::HookNGXModule(HMODULE ngxModule) {
+bool NGXInterceptor::HookNGXModule(HMODULE ngxModule, const wchar_t* moduleName) {
     std::lock_guard<std::mutex> lock(mutex_);
     if (hooked_.load() || !ngxModule) {
         return hooked_.load();
     }
 
-    auto* createFn = reinterpret_cast<void*>(GetProcAddress(ngxModule, "NVSDK_NGX_D3D12_CreateFeature"));
-    auto* evalFn   = reinterpret_cast<void*>(GetProcAddress(ngxModule, "NVSDK_NGX_D3D12_EvaluateFeature"));
+    void* createFn = reinterpret_cast<void*>(GetProcAddress(ngxModule, "NVSDK_NGX_D3D12_CreateFeature"));
+    void* evalFn   = reinterpret_cast<void*>(GetProcAddress(ngxModule, "NVSDK_NGX_D3D12_EvaluateFeature"));
 
-    fnGetResource_ = reinterpret_cast<PFN_ParamGetD3D12Resource>(
-        GetProcAddress(ngxModule, "NVSDK_NGX_Parameter_GetD3d12Resource"));
-    fnGetF_ = reinterpret_cast<PFN_ParamGetF>(GetProcAddress(ngxModule, "NVSDK_NGX_Parameter_GetF"));
-    fnGetI_ = reinterpret_cast<PFN_ParamGetI>(GetProcAddress(ngxModule, "NVSDK_NGX_Parameter_GetI"));
-    fnGetUI_ = reinterpret_cast<PFN_ParamGetUI>(GetProcAddress(ngxModule, "NVSDK_NGX_Parameter_GetUI"));
-
-    if (!createFn || !evalFn || !fnGetResource_) {
+    if (!evalFn) {
         return false;
     }
 
 #if defined(RDR2_HAS_MINHOOK) && RDR2_HAS_MINHOOK
-    if (MH_CreateHook(createFn, &Hooked_CreateFeature, reinterpret_cast<void**>(&origCreateFeature_)) != MH_OK) {
-        LOG_ERROR("MinHook failed to create hook on NVSDK_NGX_D3D12_CreateFeature.");
-        return false;
+    if (createFn) {
+        if (MH_CreateHook(createFn, &Hooked_CreateFeature, reinterpret_cast<void**>(&origCreateFeature_)) == MH_OK) {
+            MH_EnableHook(createFn);
+        } else {
+            LOG_WARN("MinHook failed to hook NVSDK_NGX_D3D12_CreateFeature (continuing with EvaluateFeature only).");
+        }
     }
+
     if (MH_CreateHook(evalFn, &Hooked_EvaluateFeature, reinterpret_cast<void**>(&origEvaluateFeature_)) != MH_OK) {
         LOG_ERROR("MinHook failed to create hook on NVSDK_NGX_D3D12_EvaluateFeature.");
         return false;
     }
 
-    MH_EnableHook(createFn);
     MH_EnableHook(evalFn);
     ngxModule_ = ngxModule;
     hooked_.store(true);
-    LOG_INFO("Hooked RDR2 NGX D3D12 pipeline (NVSDK_NGX_D3D12_CreateFeature + EvaluateFeature).");
+    LOG_INFO("Hooked RDR2 NGX D3D12 pipeline in '%ls' (CreateFeature=%p, EvaluateFeature=%p).",
+             moduleName, createFn, evalFn);
     return true;
 #else
     LOG_WARN("MinHook disabled at build time; NGX D3D12 interception unavailable.");
@@ -100,7 +99,7 @@ NGXInterceptor::NVSDK_NGX_Result __cdecl NGXInterceptor::Hooked_CreateFeature(
     NVSDK_NGX_Handle** outHandle) {
     auto& self = Instance();
     const NVSDK_NGX_Result res = self.origCreateFeature_(cmdList, featureId, params, outHandle);
-    if (res == kNGXResultSuccess && outHandle && *outHandle) {
+    if (NGXSucceeded(res) && outHandle && *outHandle) {
         self.OnCreateFeature(featureId, params, *outHandle);
     }
     return res;
@@ -113,7 +112,7 @@ NGXInterceptor::NVSDK_NGX_Result __cdecl NGXInterceptor::Hooked_EvaluateFeature(
     void* progressCallback) {
     auto& self = Instance();
     const NVSDK_NGX_Result res = self.origEvaluateFeature_(cmdList, handle, params, progressCallback);
-    if (res == kNGXResultSuccess) {
+    if (NGXSucceeded(res)) {
         self.OnEvaluateFeaturePost(cmdList, handle, params);
     }
     return res;
@@ -128,7 +127,7 @@ void NGXInterceptor::OnCreateFeature(uint32_t featureId, NVSDK_NGX_Parameter* pa
     dlssHandle_ = handle;
 
     int flags = 0;
-    if (fnGetI_ && fnGetI_(params, "DLSS.Feature.Create.Flags", &flags) == kNGXResultSuccess) {
+    if (NGXSucceeded(params->Get("DLSS.Feature.Create.Flags", &flags))) {
         featureDepthInverted_ = (flags & kDLSSFlagDepthInverted) != 0;
         featureMvLowRes_      = (flags & kDLSSFlagMVLowRes) != 0;
         featureMvJittered_    = (flags & kDLSSFlagMVJittered) != 0;
@@ -157,9 +156,9 @@ void NGXInterceptor::OnEvaluateFeaturePost(
     ID3D12Resource* mvecRes = nullptr;
     ID3D12Resource* outputRes = nullptr;
 
-    fnGetResource_(params, "Depth", &depthRes);
-    fnGetResource_(params, "MotionVectors", &mvecRes);
-    fnGetResource_(params, "Output", &outputRes);
+    params->Get("Depth", &depthRes);
+    params->Get("MotionVectors", &mvecRes);
+    params->Get("Output", &outputRes);
 
     if (!depthRes || !mvecRes) {
         return;
@@ -202,15 +201,13 @@ void NGXInterceptor::OnEvaluateFeaturePost(
     frame.hudlessWidth = hudlessCopy.width;
     frame.hudlessHeight = hudlessCopy.height;
 
-    if (fnGetF_) {
-        fnGetF_(params, "Jitter.Offset.X", &frame.jitterX);
-        fnGetF_(params, "Jitter.Offset.Y", &frame.jitterY);
-        if (fnGetF_(params, "MV.Scale.X", &frame.mvScaleX) != kNGXResultSuccess) frame.mvScaleX = 1.0f;
-        if (fnGetF_(params, "MV.Scale.Y", &frame.mvScaleY) != kNGXResultSuccess) frame.mvScaleY = 1.0f;
-    }
+    if (!NGXSucceeded(params->Get("Jitter.Offset.X", &frame.jitterX))) frame.jitterX = 0.0f;
+    if (!NGXSucceeded(params->Get("Jitter.Offset.Y", &frame.jitterY))) frame.jitterY = 0.0f;
+    if (!NGXSucceeded(params->Get("MV.Scale.X", &frame.mvScaleX))) frame.mvScaleX = 1.0f;
+    if (!NGXSucceeded(params->Get("MV.Scale.Y", &frame.mvScaleY))) frame.mvScaleY = 1.0f;
 
     int resetFlag = 0;
-    if (fnGetI_ && fnGetI_(params, "Reset", &resetFlag) == kNGXResultSuccess) {
+    if (NGXSucceeded(params->Get("Reset", &resetFlag))) {
         frame.reset = (resetFlag != 0);
     }
 
@@ -218,6 +215,13 @@ void NGXInterceptor::OnEvaluateFeaturePost(
     frame.mvLowRes = featureMvLowRes_;
     frame.mvJittered = featureMvJittered_;
     frame.validThisFrame = (frame.depth != nullptr && frame.motionVectors != nullptr);
+
+    if (frame.validThisFrame && capturedCount_.fetch_add(1) == 0) {
+        LOG_INFO("First RDR2 DLSS frame captured! Depth=%ux%u, MVec=%ux%u, HUDLess=%ux%u.",
+                 frame.depthWidth, frame.depthHeight,
+                 frame.mvecWidth, frame.mvecHeight,
+                 frame.hudlessWidth, frame.hudlessHeight);
+    }
 
     std::lock_guard<std::mutex> lock(mutex_);
     latestResources_ = frame;

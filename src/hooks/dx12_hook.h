@@ -26,13 +26,19 @@ private:
     DX12Hook() = default;
 
     void HookFactoryVtable(IDXGIFactory2* factory);
-    void HookSwapChainVtable(IDXGISwapChain1* swapChain);
+    void HookSwapChainVtable(IDXGISwapChain* swapChain);
     void HookCommandQueueVtable(ID3D12CommandQueue* queue);
+    void OnSwapChainCreated(IUnknown* pDevice, HWND hWnd, uint32_t width, uint32_t height, uint32_t bufferCount, DXGI_FORMAT format, IDXGISwapChain** ppSwapChain);
 
     // Detour targets
     using PFN_CreateDXGIFactory1 = HRESULT(WINAPI*)(REFIID, void**);
     using PFN_CreateDXGIFactory2 = HRESULT(WINAPI*)(UINT, REFIID, void**);
     using PFN_D3D12CreateDevice = HRESULT(WINAPI*)(IUnknown*, D3D_FEATURE_LEVEL, REFIID, void**);
+    using PFN_CreateSwapChain = HRESULT(STDMETHODCALLTYPE*)(
+        IDXGIFactory*,
+        IUnknown*,
+        DXGI_SWAP_CHAIN_DESC*,
+        IDXGISwapChain**);
     using PFN_CreateSwapChainForHwnd = HRESULT(STDMETHODCALLTYPE*)(
         IDXGIFactory2*,
         IUnknown*,
@@ -53,6 +59,12 @@ private:
         D3D_FEATURE_LEVEL MinimumFeatureLevel,
         REFIID riid,
         void** ppDevice);
+
+    static HRESULT STDMETHODCALLTYPE Hooked_CreateSwapChain(
+        IDXGIFactory* self,
+        IUnknown* pDevice,
+        DXGI_SWAP_CHAIN_DESC* pDesc,
+        IDXGISwapChain** ppSwapChain);
 
     static HRESULT STDMETHODCALLTYPE Hooked_CreateSwapChainForHwnd(
         IDXGIFactory2* self,
@@ -104,6 +116,7 @@ private:
     PFN_CreateDXGIFactory1 origCreateDXGIFactory1_ = nullptr;
     PFN_CreateDXGIFactory2 origCreateDXGIFactory2_ = nullptr;
     PFN_D3D12CreateDevice origD3D12CreateDevice_ = nullptr;
+    PFN_CreateSwapChain origCreateSwapChain_ = nullptr;
     PFN_CreateSwapChainForHwnd origCreateSwapChainForHwnd_ = nullptr;
     PFN_Present origPresent_ = nullptr;
     PFN_Present1 origPresent1_ = nullptr;

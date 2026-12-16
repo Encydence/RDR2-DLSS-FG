@@ -7,6 +7,7 @@
 #include "reflex2/camera_bridge.h"
 #include "reflex2/raw_input_hook.h"
 #include "streamline/streamline_bridge.h"
+#include "ui/osd_overlay.h"
 
 #if defined(RDR2_HAS_MINHOOK) && RDR2_HAS_MINHOOK
 #include <MinHook.h>
@@ -73,6 +74,7 @@ DWORD WINAPI AsiBootstrapThread(LPVOID) {
 
 void ShutdownMod() {
     LOG_INFO("RDR2 DLSS-G + Reflex 2 Mod shutting down...");
+    rdr2mod::OsdOverlay::Instance().Shutdown();
     rdr2mod::RawInputHook::Instance().Detach();
     rdr2mod::NGXInterceptor::Instance().Shutdown();
     rdr2mod::DX12Hook::Instance().Shutdown();
