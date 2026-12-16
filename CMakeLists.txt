@@ -92,6 +92,7 @@ function(configure_mod_target target_name)
         dxguid
         user32
         gdi32
+        gdiplus
         advapi32
         psapi
         version

@@ -341,6 +341,7 @@ bool StreamlineBridge::EnsureFrameToken(uint32_t frameIndex) {
         return false;
     }
     currentFrameToken_ = token;
+    inputMarkedThisFrame_.store(false, std::memory_order_release);
     return true;
 }
 
@@ -355,6 +356,7 @@ bool StreamlineBridge::BeginNextFrame(uint32_t nextFrameIndex) {
             return false;
         }
         currentFrameToken_ = token;
+        inputMarkedThisFrame_.store(false, std::memory_order_release);
     }
 
     // Call slReflexSleep at the START of the new frame (right after previous Present returns),
@@ -381,9 +383,19 @@ void StreamlineBridge::MarkSimulationEnd() {
 }
 
 void StreamlineBridge::MarkInputSample() {
-    if (fnPCLSetMarker_ && currentFrameToken_) {
+    // Emit eInputSample at most once per frame token so 1000-8000Hz mouse polling
+    // never floods sl.pcl / sl.reflex or races across threads during rapid mouse moves.
+    if (inputMarkedThisFrame_.exchange(true, std::memory_order_acq_rel)) {
+        return;
+    }
+    sl::FrameToken* token = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        token = currentFrameToken_;
+    }
+    if (fnPCLSetMarker_ && token) {
         // 6 = INPUT_SAMPLE marker value in NVIDIA Reflex / PCL ABI
-        fnPCLSetMarker_(static_cast<sl::PCLMarker>(6), *currentFrameToken_);
+        fnPCLSetMarker_(static_cast<sl::PCLMarker>(6), *token);
     }
 }
 

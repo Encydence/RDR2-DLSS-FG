@@ -145,6 +145,7 @@ private:
     ID3D12Device* boundDevice_ = nullptr;
     StreamlineRuntimeStatus status_{};
     sl::FrameToken* currentFrameToken_ = nullptr;
+    std::atomic<bool> inputMarkedThisFrame_{false};
     sl::ViewportHandle mainViewport_{0};
 
     // Core pointers
