@@ -20,7 +20,7 @@ public:
         DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
     };
 
-    static constexpr size_t kRingCount        = 6;
+    static constexpr size_t kRingCount        = 8;
     static constexpr size_t kSlotDepth        = 0;
     static constexpr size_t kSlotMotionVector = 1;
     static constexpr size_t kSlotHudlessColor = 2;

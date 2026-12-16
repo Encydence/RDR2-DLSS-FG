@@ -22,7 +22,9 @@ void NGXInterceptor::Install() {
 void NGXInterceptor::Shutdown() {
     std::lock_guard<std::mutex> lock(mutex_);
     capturePool_.Reset();
-    latestResources_ = {};
+    frameQueue_.clear();
+    lastValidFrame_ = {};
+    consecutiveEmptyPresents_ = 0;
     dlssHandle_ = nullptr;
     hooked_.store(false);
     capturedCount_.store(0);
@@ -31,7 +33,9 @@ void NGXInterceptor::Shutdown() {
 void NGXInterceptor::ResetCapturePool() {
     std::lock_guard<std::mutex> lock(mutex_);
     capturePool_.Reset();
-    latestResources_ = {};
+    frameQueue_.clear();
+    lastValidFrame_ = {};
+    consecutiveEmptyPresents_ = 0;
 }
 
 void NGXInterceptor::TryAttachToLoadedNGX() {
@@ -270,15 +274,39 @@ void NGXInterceptor::OnEvaluateFeaturePost(
         }
     }
 
-    std::lock_guard<std::mutex> lock(mutex_);
-    latestResources_ = frame;
+    if (frame.validThisFrame) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        // Keep FIFO bounded (max 3 queued frames) so Present() always pairs 1:1 with the
+        // matching EvaluateFeature() frame across RDR2's separate record & present threads.
+        if (frameQueue_.size() >= 3) {
+            frameQueue_.pop_front();
+        }
+        frameQueue_.push_back(frame);
+        lastValidFrame_ = frame;
+    }
 }
 
 FrameResources NGXInterceptor::ConsumeLatestFrameResources() {
     std::lock_guard<std::mutex> lock(mutex_);
-    FrameResources copy = latestResources_;
-    latestResources_.validThisFrame = false;
-    return copy;
+    if (!frameQueue_.empty()) {
+        FrameResources next = frameQueue_.front();
+        frameQueue_.pop_front();
+        consecutiveEmptyPresents_ = 0;
+        return next;
+    }
+
+    // Transient 1-2 frame thread-scheduling jitter between RDR2's record thread and Present thread:
+    // keep DLSS-G alive using lastValidFrame_ for a brief grace period instead of violently
+    // toggling DLSSGMode eOn -> eOff -> eOn (which resets optical flow and causes flickering).
+    // After 12 consecutive frames with no DLSS EvaluateFeature (real menu/loading screen), turn off.
+    ++consecutiveEmptyPresents_;
+    if (lastValidFrame_.validThisFrame && consecutiveEmptyPresents_ <= 12) {
+        FrameResources fallback = lastValidFrame_;
+        fallback.reset = false;
+        return fallback;
+    }
+
+    return FrameResources{};
 }
 
 } // namespace rdr2mod

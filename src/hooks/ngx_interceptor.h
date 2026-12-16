@@ -7,6 +7,7 @@
 #include <d3d12.h>
 #include <atomic>
 #include <cstdint>
+#include <deque>
 #include <mutex>
 
 struct ID3D11Resource;
@@ -119,7 +120,9 @@ private:
     bool featureMvJittered_ = false;
 
     ResourceCapturePool capturePool_;
-    FrameResources latestResources_{};
+    std::deque<FrameResources> frameQueue_;
+    FrameResources lastValidFrame_{};
+    uint32_t consecutiveEmptyPresents_ = 0;
 };
 
 } // namespace rdr2mod
