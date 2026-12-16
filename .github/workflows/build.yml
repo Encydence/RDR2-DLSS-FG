@@ -1,4 +1,4 @@
-name: Build RDR2 DLSS-G + Reflex 2 Mod
+name: Build RDR2-DLSS-FG
 
 on:
   push:
@@ -52,7 +52,7 @@ jobs:
           }
           cmake @argsList
 
-      - name: Build dxgi.dll and RDR2_DLSSG_Reflex2.asi
+      - name: Build dxgi.dll and RDR2_DLSS_FG.asi
         shell: pwsh
         run: |
           $cfg = if ("${{ inputs.configuration }}") { "${{ inputs.configuration }}" } else { "Release" }
@@ -64,14 +64,14 @@ jobs:
           $cfg = if ("${{ inputs.configuration }}") { "${{ inputs.configuration }}" } else { "Release" }
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           Copy-Item -Force "build\$cfg\dxgi.dll" "dist\dxgi.dll"
-          Copy-Item -Force "build\$cfg\RDR2_DLSSG_Reflex2.asi" "dist\RDR2_DLSSG_Reflex2.asi"
-          Copy-Item -Force "config\RDR2_DLSSG_Reflex2.ini" "dist\RDR2_DLSSG_Reflex2.ini"
+          Copy-Item -Force "build\$cfg\RDR2_DLSS_FG.asi" "dist\RDR2_DLSS_FG.asi"
+          Copy-Item -Force "config\RDR2_DLSS_FG.ini" "dist\RDR2_DLSS_FG.ini"
           Copy-Item -Force "README.md" "dist\README.md"
           Get-ChildItem dist
 
       - name: Upload compiled mod artifact
         uses: actions/upload-artifact@v4
         with:
-          name: RDR2-DLSSG-Reflex2-win64
+          name: RDR2-DLSS-FG-win64
           path: dist/
           if-no-files-found: error
