@@ -65,7 +65,7 @@ void HotkeyManager::Poll() {
     }
 
     if (WasJustPressed(cfg.vkCycleReflexMode, prevCycleReflex_)) {
-        const uint32_t next = (static_cast<uint32_t>(cfg.reflexMode) + 1u) % 4u;
+        const uint32_t next = (static_cast<uint32_t>(cfg.reflexMode) + 1u) % 3u;
         cfg.reflexMode = static_cast<ReflexModeSetting>(next);
         ConfigManager::Instance().Update(cfg, true);
         LOG_INFO("[Hotkey] Reflex Mode -> %s (saved)", ToString(cfg.reflexMode));

@@ -56,11 +56,9 @@ struct StreamlineRuntimeStatus {
     bool dlssgSupported = false;
     bool reflexSupported = false;
     bool pclSupported = false;
-    bool latewarpSupported = false;
     uint32_t maxGeneratedFrames = 1;
     uint32_t activeGeneratedFrames = 0;
     bool dlssgCurrentlyActive = false;
-    bool latewarpCurrentlyActive = false;
 };
 
 class StreamlineBridge {
@@ -79,7 +77,6 @@ public:
     bool BeginNextFrame(uint32_t nextFrameIndex);
     void MarkSimulationStart();
     void MarkSimulationEnd();
-    void MarkInputSample();
     void MarkRenderSubmitStart();
     void MarkRenderSubmitEnd();
 
@@ -88,7 +85,6 @@ public:
         ID3D12CommandList* cmdList,
         const FrameResources& resources,
         const sl::Constants& constants,
-        const sl::LatewarpOptions& latewarpOpts,
         uint32_t backbufferWidth,
         uint32_t backbufferHeight,
         DXGI_FORMAT backbufferFormat,
@@ -97,7 +93,6 @@ public:
     void MarkPresentStart();
     void MarkPresentEnd();
 
-    // Direct access to sl.interposer.dll DXGI/D3D12 proxy exports if available
     HMODULE GetInterposerModule() const { return interposerModule_; }
     StreamlineRuntimeStatus GetStatus() const;
 
@@ -108,7 +103,6 @@ private:
     bool ResolveCoreExports();
     void ResolveFeatureExports();
     void ApplyReflexOptions(const ModConfig& cfg, bool dlssgWillRun);
-    void ApplyLatewarpOptions(const ModConfig& cfg, const sl::LatewarpOptions& opts, bool dlssgWillRun);
     void ApplyDLSSGOptions(
         const ModConfig& cfg,
         const FrameResources& res,
@@ -137,15 +131,12 @@ private:
     using PFun_slReflexSleep = sl::Result (*)(const sl::FrameToken&);
     using PFun_slReflexGetState = sl::Result (*)(sl::ReflexState&);
     using PFun_slPCLSetMarker = sl::Result (*)(sl::PCLMarker, const sl::FrameToken&);
-    using PFun_slLatewarpSetOptions = sl::Result (*)(const sl::ViewportHandle&, const sl::LatewarpOptions&);
-    using PFun_slLatewarpGetState = sl::Result (*)(const sl::ViewportHandle&, sl::LatewarpState&);
 
     mutable std::mutex mutex_;
     HMODULE interposerModule_ = nullptr;
     ID3D12Device* boundDevice_ = nullptr;
     StreamlineRuntimeStatus status_{};
     sl::FrameToken* currentFrameToken_ = nullptr;
-    std::atomic<bool> inputMarkedThisFrame_{false};
     sl::ViewportHandle mainViewport_{0};
 
     // Core pointers
@@ -167,8 +158,6 @@ private:
     PFun_slReflexSleep fnReflexSleep_ = nullptr;
     PFun_slReflexGetState fnReflexGetState_ = nullptr;
     PFun_slPCLSetMarker fnPCLSetMarker_ = nullptr;
-    PFun_slLatewarpSetOptions fnLatewarpSetOptions_ = nullptr;
-    PFun_slLatewarpGetState fnLatewarpGetState_ = nullptr;
 };
 
 } // namespace rdr2mod

@@ -20,16 +20,7 @@
 #include <sl_reflex.h>
 #include <sl_pcl.h>
 
-#if __has_include(<sl_latewarp.h>)
-#include <sl_latewarp.h>
-#define RDR2_HAS_OFFICIAL_LATEWARP_HEADER 1
-#else
-#define RDR2_HAS_OFFICIAL_LATEWARP_HEADER 0
-#endif
-
 #else // Fallback ABI-compatible declarations (Streamline 2.7+)
-
-#define RDR2_HAS_OFFICIAL_LATEWARP_HEADER 0
 
 namespace sl {
 
@@ -426,35 +417,3 @@ enum class PCLMarker : uint32_t {
 } // namespace sl
 
 #endif // RDR2_USE_OFFICIAL_SL_HEADERS
-
-// --- Reflex 2 Frame Warp (Latewarp) extension struct if not provided by SDK ---
-#if !RDR2_HAS_OFFICIAL_LATEWARP_HEADER
-namespace sl {
-
-enum class LatewarpMode : uint32_t {
-    eOff = 0,
-    eOn  = 1,
-};
-
-struct LatewarpOptions : public BaseStructure {
-    static constexpr StructType s_structType = {0x9d3c2b10, 0x6f41, 0x4b77, {0x9e, 0x12, 0x7c, 0x55, 0x0a, 0x8d, 0x41, 0x02}};
-    LatewarpOptions() : BaseStructure(s_structType, 1) {}
-
-    LatewarpMode latewarpActive = LatewarpMode::eOff;
-    bool latewarpActiveWithCameraUpdate = false;
-    float4x4 updatedViewToClip{};
-    float4x4 updatedClipToView{};
-    float2 mouseDeltaCounts{};
-    uint64_t inputTimestampQpc = 0;
-};
-
-struct LatewarpState : public BaseStructure {
-    static constexpr StructType s_structType = {0x9d3c2b11, 0x6f41, 0x4b77, {0x9e, 0x12, 0x7c, 0x55, 0x0a, 0x8d, 0x41, 0x02}};
-    LatewarpState() : BaseStructure(s_structType, 1) {}
-
-    uint64_t estimatedVRAMUsageInBytes = 0;
-    bool active = false;
-};
-
-} // namespace sl
-#endif // !RDR2_HAS_OFFICIAL_LATEWARP_HEADER

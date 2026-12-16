@@ -1,11 +1,10 @@
-# RDR2 DLSS Frame Generation & NVIDIA Reflex 2 Mod
+# RDR2 DLSS Frame Generation & NVIDIA Reflex Mod
 
 A native C++20 DirectX 12 mod for **Red Dead Redemption 2** that integrates **NVIDIA Streamline SDK** directly with RDR2's built-in NGX DLSS pipeline to add:
 
 - **DLSS Frame Generation (DLSS-G)** — 2× Frame Generation on RTX 40/50 GPUs and Multi-Frame Generation (3×–6× & Dynamic MFG) on RTX 50-series GPUs.
-- **NVIDIA Reflex Low Latency (+ Boost)** & **PC Latency (PCL)** frame markers (`SimulationStart`, `RenderSubmit`, `Present`, `InputSample`).
-- **NVIDIA Reflex 2 (Frame Warp / `sl.latewarp`) readiness** — Raw Input (`WM_INPUT`) sub-frame sampling, version-matched `sl.latewarp.dll` loading, and configurable DLSS-G ↔ Reflex 2 coexistence policies.
-- **Minimal Monochrome OSD** — resolution-aware (1080p → 4K+), click-through, top-right status overlay with smooth fade-in/out and optional pinning (`F8`).
+- **NVIDIA Reflex Low Latency (+ Boost)** & **PC Latency (PCL)** frame markers (`SimulationStart`, `RenderSubmit`, `Present`).
+- **Minimal Monochrome OSD** — resolution- and DPI-independent (`UnitPixel`), click-through, top-right status overlay with smooth fade-in/out and optional pinning (`F8`).
 - **Persistent Settings** — every hotkey change is automatically saved to `RDR2_DLSSG_Reflex2.ini` and restored on the next session.
 
 > **Single-Player Only:** Do **not** use this mod in *Red Dead Online*. Modifying DXGI/NGX libraries in multiplayer may trigger anti-cheat enforcement.
@@ -26,7 +25,6 @@ A native C++20 DirectX 12 mod for **Red Dead Redemption 2** that integrates **NV
    - `sl.dlss_g.dll` *(and `nvngx_dlssg.dll` if not already supplied by driver/NVIDIA App)*
    - `sl.reflex.dll`
    - `sl.pcl.dll`
-   - *(Optional for Reflex 2 Frame Warp)* `sl.latewarp.dll` + `nvngx_latewarp.dll` — **must match the exact major.minor version** of `sl.interposer.dll` / `sl.common.dll`.
 
 ---
 
@@ -46,8 +44,7 @@ A native C++20 DirectX 12 mod for **Red Dead Redemption 2** that integrates **NV
        ├── sl.common.dll
        ├── sl.dlss_g.dll
        ├── sl.reflex.dll
-       ├── sl.pcl.dll
-       └── (optional, matching version) sl.latewarp.dll / nvngx_latewarp.dll
+       └── sl.pcl.dll
    ```
 4. Launch RDR2 in **DirectX 12** with **Windowed Borderless** mode and **DLSS** enabled.
 
@@ -66,7 +63,7 @@ All hotkey changes are persisted automatically to `RDR2_DLSSG_Reflex2.ini`.
 | `F8` | Pin / auto-hide the minimal monochrome OSD |
 | `F9` | Toggle DLSS Frame Generation (`ON` / `OFF`) |
 | `F10` | Cycle Frame Generation multiplier (`2×` → `3×` → `4×` → up to GPU max) |
-| `F11` | Cycle Reflex mode (`Off` → `Reflex 1` → `Reflex 1 + Boost` → `Reflex 2 Frame Warp`) |
+| `F11` | Cycle Reflex mode (`Off` → `On` → `On + Boost`) |
 | `F12` | Reload `RDR2_DLSSG_Reflex2.ini` live without restarting the game |
 
 ---
@@ -78,9 +75,9 @@ All hotkey changes are persisted automatically to `RDR2_DLSSG_Reflex2.ini`.
 | **DXGI Proxy & Runtime Init** | `src/hooks/dxgi_proxy.*`, `src/dllmain.cpp` | Intercepts `CreateDXGIFactory*` safely outside Windows Loader Lock with re-entrancy guards so `slInit()` executes before RAGE creates its D3D12 device. |
 | **D3D12 & SwapChain Hooks** | `src/hooks/dx12_hook.*` | Hooks `D3D12CreateDevice` (filtered to NVIDIA adapters `0x10DE`), `CreateSwapChain*`, `ExecuteCommandLists`, `Present`/`Present1`, and `ResizeBuffers`; drives Streamline frame tokens, `GetCurrentBackBufferIndex()`, and Reflex Sleep at frame start. |
 | **NGX Interceptor & GPU Ring Buffer** | `src/hooks/ngx_interceptor.*`, `src/hooks/resource_capture.*` | Hooks `_nvngx.dll` (`NVSDK_NGX_D3D12_CreateFeature` / `EvaluateFeature`) via `NVSDK_NGX_Parameter` to capture Depth (Reversed-Z), Motion Vectors (`Pixel +, +`), Jitter, Subrect extents, and Reset flags into an 8-frame GPU ring buffer paired 1:1 with `Present` via a thread-safe FIFO queue. |
-| **Streamline & Reflex 2 Bridge** | `src/streamline/streamline_bridge.*`, `src/streamline/sl_abi_compat.h` | Dynamically loads `sl.interposer.dll` and feature plugins (`sl.dlss_g`, `sl.reflex`, `sl.pcl`, version-checked `sl.latewarp`). |
-| **Reflex 2 Input & Camera Bridge** | `src/reflex2/raw_input_hook.*`, `src/reflex2/camera_bridge.*` | Samples `WM_INPUT` mouse deltas with QPC timestamps, throttles `INPUT_SAMPLE` markers to once per frame, normalizes NGX pixel-space MVs to Streamline `[-1, 1]` UV space, and supports optional RAGE ViewProjection AOB scanning. |
-| **Minimal Monochrome OSD & Config** | `src/ui/osd_overlay.*`, `src/core/config.*`, `src/core/hotkeys.*` | Click-through GDI+ per-pixel alpha overlay in the top-right corner with 4K auto-scaling, smooth fade-in/out, and automatic INI persistence. |
+| **Streamline Bridge** | `src/streamline/streamline_bridge.*`, `src/streamline/sl_abi_compat.h` | Dynamically loads `sl.interposer.dll` and feature plugins (`sl.dlss_g`, `sl.reflex`, `sl.pcl`). |
+| **Camera Constants Bridge** | `src/reflex2/camera_bridge.*` | Normalizes NGX pixel-space motion vectors to Streamline `[-1, 1]` UV space and constructs per-frame `sl::Constants`. |
+| **Minimal Monochrome OSD & Config** | `src/ui/osd_overlay.*`, `src/core/config.*`, `src/core/hotkeys.*` | Click-through GDI+ per-pixel alpha overlay in the top-right corner with `UnitPixel` 4K auto-scaling, smooth fade-in/out, and automatic INI persistence. |
 
 ---
 
@@ -101,9 +98,9 @@ Compiled binaries and config are copied to `dist\`.
 
 ---
 
-## Recommended Settings & Troubleshooting
+## Recommended Settings & Roadmap
 
 - **G-Sync / VRR + Frame Generation:** Enable **G-Sync** + **V-Sync ON** in NVIDIA Control Panel / NVIDIA App (for `RDR2.exe`) and keep **V-Sync OFF** in the in-game menu for smooth flip-metered frame pacing without monitor flicker.
 - **In-Game DLSS Sharpness:** Set RDR2's DLSS Sharpness slider to **0** to avoid post-process edge shimmering on vegetation.
 - **Diagnostics:** Check `RDR2_DLSSG_Reflex2.log` next to `RDR2.exe` for Streamline initialization status, GPU feature capabilities, and captured NGX frame metadata.
-- **Reflex 2 (`sl.latewarp`) Status:** Full Reflex 2 Frame Warp requires (1) version-matched `sl.latewarp.dll` + `nvngx_latewarp.dll`, (2) the official `sl_latewarp.h` SDK ABI header when publicly released by NVIDIA, and (3) a verified RAGE camera matrix AOB signature in `[CameraScanner]` for your specific `RDR2.exe` build. Without matching `sl.latewarp.dll`, the mod automatically falls back to **Reflex 1 + Boost**.
+- **Future Roadmap (NVIDIA Reflex 2 / Frame Warp):** Support for Reflex 2 (`sl.latewarp`) will be revisited once NVIDIA publicly releases the official Reflex 2 SDK headers (`sl_latewarp.h`) and matching runtime binaries.

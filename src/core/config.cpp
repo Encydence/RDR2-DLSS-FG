@@ -40,15 +40,6 @@ bool WriteUInt(const wchar_t* section, const wchar_t* key, uint32_t value, const
     return WritePrivateProfileStringW(section, key, str.c_str(), path.c_str()) != FALSE;
 }
 
-std::string WideToUtf8(const std::wstring& w) {
-    if (w.empty()) return {};
-    const int size = WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), nullptr, 0, nullptr, nullptr);
-    if (size <= 0) return {};
-    std::string out(static_cast<size_t>(size), '\0');
-    WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), out.data(), size, nullptr, nullptr);
-    return out;
-}
-
 } // namespace
 
 ConfigManager& ConfigManager::Instance() {
@@ -81,22 +72,16 @@ bool ConfigManager::Load(const std::wstring& iniPath) {
     cfg.enableUiRecomposition = ReadBool(L"DLSS_FrameGeneration", L"EnableUIRecomposition", false, iniPath_);
     cfg.disableDuringLoadingOrMenus = ReadBool(L"DLSS_FrameGeneration", L"DisableDuringMenus", true, iniPath_);
 
-    cfg.reflexMode = static_cast<ReflexModeSetting>(
-        std::clamp(ReadInt(L"Reflex2", L"Mode", 3, iniPath_), 0, 3));
-    cfg.coexistencePolicy = static_cast<CoexistencePolicy>(
-        std::clamp(ReadInt(L"Reflex2", L"CoexistencePolicy", 0, iniPath_), 0, 2));
-    cfg.reflexFpsCap = static_cast<uint32_t>(std::max(0, ReadInt(L"Reflex2", L"FrameRateLimit", 0, iniPath_)));
-    cfg.useRawInputPrediction = ReadBool(L"Reflex2", L"UseRawInputPrediction", true, iniPath_);
-    cfg.mouseSensitivityRadPerCount = ReadFloat(L"Reflex2", L"MouseSensitivityRadPerCount", 0.0018f, iniPath_);
-    cfg.verticalFovDegrees = std::clamp(ReadFloat(L"Reflex2", L"VerticalFOVDegrees", 55.0f, iniPath_), 20.0f, 130.0f);
-    cfg.nearPlane = std::max(0.001f, ReadFloat(L"Reflex2", L"NearPlane", 0.1f, iniPath_));
-    cfg.farPlane = std::max(cfg.nearPlane + 1.0f, ReadFloat(L"Reflex2", L"FarPlane", 10000.0f, iniPath_));
-    cfg.depthInverted = ReadBool(L"Reflex2", L"DepthInverted", true, iniPath_);
+    // Support both [Reflex] and legacy [Reflex2] INI section names gracefully
+    const int reflexModeRaw = ReadInt(L"Reflex", L"Mode", ReadInt(L"Reflex2", L"Mode", 2, iniPath_), iniPath_);
+    cfg.reflexMode = static_cast<ReflexModeSetting>(std::clamp(reflexModeRaw, 0, 2));
+    cfg.reflexFpsCap = static_cast<uint32_t>(std::max(
+        0, ReadInt(L"Reflex", L"FrameRateLimit", ReadInt(L"Reflex2", L"FrameRateLimit", 0, iniPath_), iniPath_)));
 
-    cfg.enableCameraMemoryScan = ReadBool(L"CameraScanner", L"Enable", false, iniPath_);
-    cfg.cameraViewProjAob = WideToUtf8(ReadWString(L"CameraScanner", L"ViewProjAOB", L"", iniPath_));
-    cfg.cameraRipOffset = ReadInt(L"CameraScanner", L"RipOffset", 3, iniPath_);
-    cfg.cameraRipInstructionLen = ReadInt(L"CameraScanner", L"RipInstructionLength", 7, iniPath_);
+    cfg.verticalFovDegrees = std::clamp(ReadFloat(L"Reflex", L"VerticalFOVDegrees", 55.0f, iniPath_), 20.0f, 130.0f);
+    cfg.nearPlane = std::max(0.001f, ReadFloat(L"Reflex", L"NearPlane", 0.1f, iniPath_));
+    cfg.farPlane = std::max(cfg.nearPlane + 1.0f, ReadFloat(L"Reflex", L"FarPlane", 10000.0f, iniPath_));
+    cfg.depthInverted = ReadBool(L"Reflex", L"DepthInverted", true, iniPath_);
 
     cfg.vkToggleOsd = static_cast<uint32_t>(ReadInt(L"Hotkeys", L"ToggleOSD", VK_F8, iniPath_));
     cfg.vkToggleDlssg = static_cast<uint32_t>(ReadInt(L"Hotkeys", L"ToggleDLSSG", VK_F9, iniPath_));
@@ -108,11 +93,10 @@ bool ConfigManager::Load(const std::wstring& iniPath) {
     Logger::Instance().SetMinLevel(static_cast<LogLevel>(cfg.logLevel));
 
     LOG_INFO(
-        "Config loaded: DLSS-G=%s (%ux), Reflex=%s (policy=%s, fpsCap=%u), OsdPinned=%d",
+        "Config loaded: DLSS-G=%s (%ux), Reflex=%s (fpsCap=%u), OsdPinned=%d",
         ToString(cfg.dlssgMode),
         cfg.numFramesToGenerate + 1u,
         ToString(cfg.reflexMode),
-        ToString(cfg.coexistencePolicy),
         cfg.reflexFpsCap,
         cfg.osdPinned ? 1 : 0);
 
@@ -145,7 +129,7 @@ bool ConfigManager::SaveUnlocked() const {
     ok &= WriteUInt(L"General", L"OsdPinned", config_.osdPinned ? 1u : 0u, iniPath_);
     ok &= WriteUInt(L"DLSS_FrameGeneration", L"Mode", static_cast<uint32_t>(config_.dlssgMode), iniPath_);
     ok &= WriteUInt(L"DLSS_FrameGeneration", L"NumFramesToGenerate", config_.numFramesToGenerate, iniPath_);
-    ok &= WriteUInt(L"Reflex2", L"Mode", static_cast<uint32_t>(config_.reflexMode), iniPath_);
+    ok &= WriteUInt(L"Reflex", L"Mode", static_cast<uint32_t>(config_.reflexMode), iniPath_);
 
     if (ok) {
         LOG_DEBUG("Persisted user settings to RDR2_DLSSG_Reflex2.ini.");
@@ -181,18 +165,8 @@ const char* ToString(DLSSGModeSetting mode) {
 const char* ToString(ReflexModeSetting mode) {
     switch (mode) {
         case ReflexModeSetting::Off:                 return "Off";
-        case ReflexModeSetting::LowLatency:          return "Reflex 1";
-        case ReflexModeSetting::LowLatencyWithBoost: return "Reflex 1 + Boost";
-        case ReflexModeSetting::Reflex2FrameWarp:    return "Reflex 2 Frame Warp";
-    }
-    return "Unknown";
-}
-
-const char* ToString(CoexistencePolicy policy) {
-    switch (policy) {
-        case CoexistencePolicy::PreferFrameGen: return "PreferFrameGen";
-        case CoexistencePolicy::PreferReflex2:  return "PreferReflex2";
-        case CoexistencePolicy::ForceBoth:      return "ForceBoth";
+        case ReflexModeSetting::LowLatency:          return "Reflex";
+        case ReflexModeSetting::LowLatencyWithBoost: return "Reflex + Boost";
     }
     return "Unknown";
 }

@@ -4,8 +4,6 @@
 #include "hooks/dx12_hook.h"
 #include "hooks/dxgi_proxy.h"
 #include "hooks/ngx_interceptor.h"
-#include "reflex2/camera_bridge.h"
-#include "reflex2/raw_input_hook.h"
 #include "streamline/streamline_bridge.h"
 #include "ui/osd_overlay.h"
 
@@ -37,7 +35,7 @@ void InitializeRuntimeInternal() {
 
     rdr2mod::Logger::Instance().Init(logPath, rdr2mod::LogLevel::Info);
     LOG_INFO("==========================================================");
-    LOG_INFO("RDR2 DLSS Frame Generation + Reflex 2 Mod v1.0.0 starting");
+    LOG_INFO("RDR2 DLSS Frame Generation + Reflex Mod v1.0.0 starting");
     LOG_INFO("Module directory: %ls", baseDir.c_str());
     LOG_INFO("Build mode: %s", (RDR2_BUILD_AS_DXGI_PROXY ? "dxgi.dll proxy" : "ASI plugin"));
     LOG_INFO("==========================================================");
@@ -60,9 +58,6 @@ void InitializeRuntimeInternal() {
     // Install D3D12 & NGX hooks
     rdr2mod::DX12Hook::Instance().Install();
     rdr2mod::NGXInterceptor::Instance().Install();
-
-    // Optional RAGE camera matrix AOB scanner
-    rdr2mod::CameraBridge::Instance().InitScanner();
 }
 
 #if !defined(RDR2_BUILD_AS_DXGI_PROXY) || !RDR2_BUILD_AS_DXGI_PROXY
@@ -73,9 +68,8 @@ DWORD WINAPI AsiBootstrapThread(LPVOID) {
 #endif
 
 void ShutdownMod() {
-    LOG_INFO("RDR2 DLSS-G + Reflex 2 Mod shutting down...");
+    LOG_INFO("RDR2 DLSS-G + Reflex Mod shutting down...");
     rdr2mod::OsdOverlay::Instance().Shutdown();
-    rdr2mod::RawInputHook::Instance().Detach();
     rdr2mod::NGXInterceptor::Instance().Shutdown();
     rdr2mod::DX12Hook::Instance().Shutdown();
     rdr2mod::StreamlineBridge::Instance().Shutdown();

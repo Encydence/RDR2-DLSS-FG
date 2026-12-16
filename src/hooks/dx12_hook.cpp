@@ -4,7 +4,6 @@
 #include "core/hotkeys.h"
 #include "core/logger.h"
 #include "reflex2/camera_bridge.h"
-#include "reflex2/raw_input_hook.h"
 #include "streamline/streamline_bridge.h"
 #include "ui/osd_overlay.h"
 
@@ -276,7 +275,6 @@ void DX12Hook::OnSwapChainCreated(
 
     HookSwapChainVtable(*ppSwapChain);
     if (hWnd) {
-        RawInputHook::Instance().AttachToWindow(hWnd);
         OsdOverlay::Instance().AttachToGameWindow(hWnd);
         OsdOverlay::Instance().ShowNotification("Active (DX12)");
     }
@@ -380,23 +378,18 @@ void DX12Hook::PrePresentCommon(IDXGISwapChain* swapChain) {
     sl.EnsureFrameToken(frameCounter_.load());
 
     const FrameResources res = NGXInterceptor::Instance().ConsumeLatestFrameResources();
-    const RawMouseSnapshot mouseSnap = RawInputHook::Instance().ConsumeSnapshot();
 
     sl::Constants constants{};
-    sl::LatewarpOptions latewarpOpts{};
-    CameraBridge::Instance().BuildFrameData(
+    CameraBridge::Instance().BuildFrameConstants(
         res,
-        mouseSnap,
         backbufferWidth_,
         backbufferHeight_,
-        constants,
-        latewarpOpts);
+        constants);
 
     sl.PreparePresent(
         lastDirectCmdList_,
         res,
         constants,
-        latewarpOpts,
         backbufferWidth_,
         backbufferHeight_,
         backbufferFormat_,

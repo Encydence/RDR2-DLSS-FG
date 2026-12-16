@@ -20,7 +20,7 @@ namespace rdr2mod {
 namespace {
 
 constexpr wchar_t kOverlayClassName[] = L"RDR2_DLSSG_Reflex2_Minimal_OSD";
-constexpr int kBaseCardWidth    = 360;
+constexpr int kBaseCardWidth    = 364;
 constexpr int kBaseCardHeight   = 118;
 constexpr int kBaseShadowPad    = 10;
 constexpr int kBaseScreenMargin = 20;
@@ -225,13 +225,13 @@ void OsdOverlay::RenderMonochromeCard(HWND hwnd, int x, int y, int width, int he
         Gdiplus::Pen borderPen(Gdiplus::Color(44, 255, 255, 255), std::max(1.0f, ScaleF(1.0f, s)));
         g.DrawPath(&borderPen, &cardPath);
 
-        // Typography
+        // Typography (UnitPixel avoids Windows DPI double-scaling on 4K displays!)
         Gdiplus::FontFamily fontFamily(L"Segoe UI");
-        Gdiplus::Font fontTitle(&fontFamily, ScaleF(10.5f, s), Gdiplus::FontStyleBold, Gdiplus::UnitPoint);
-        Gdiplus::Font fontToast(&fontFamily, ScaleF(9.5f, s), Gdiplus::FontStyleRegular, Gdiplus::UnitPoint);
-        Gdiplus::Font fontLabel(&fontFamily, ScaleF(10.2f, s), Gdiplus::FontStyleRegular, Gdiplus::UnitPoint);
-        Gdiplus::Font fontBadge(&fontFamily, ScaleF(9.2f, s), Gdiplus::FontStyleBold, Gdiplus::UnitPoint);
-        Gdiplus::Font fontFoot(&fontFamily, ScaleF(8.0f, s), Gdiplus::FontStyleRegular, Gdiplus::UnitPoint);
+        Gdiplus::Font fontTitle(&fontFamily, ScaleF(14.5f, s), Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
+        Gdiplus::Font fontToast(&fontFamily, ScaleF(12.5f, s), Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
+        Gdiplus::Font fontLabel(&fontFamily, ScaleF(13.5f, s), Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
+        Gdiplus::Font fontBadge(&fontFamily, ScaleF(12.0f, s), Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
+        Gdiplus::Font fontFoot(&fontFamily, ScaleF(10.8f, s), Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
 
         const ModConfig cfg = ConfigManager::Instance().GetSnapshot();
         const StreamlineRuntimeStatus slStatus = StreamlineBridge::Instance().GetStatus();
@@ -280,7 +280,7 @@ void OsdOverlay::RenderMonochromeCard(HWND hwnd, int x, int y, int width, int he
 
         // Row 1: Frame Generation
         const float row1Y = cardY + ScaleF(52.0f, s);
-        Gdiplus::RectF rcLbl1(leftX, row1Y - ScaleF(11.0f, s), ScaleF(150.0f, s), ScaleF(22.0f, s));
+        Gdiplus::RectF rcLbl1(leftX, row1Y - ScaleF(11.0f, s), ScaleF(175.0f, s), ScaleF(22.0f, s));
         g.DrawString(L"Frame Generation", -1, &fontLabel, rcLbl1, &fmtLeft, &labelBrush);
 
         if (cfg.dlssgMode == DLSSGModeSetting::Off) {
@@ -304,7 +304,7 @@ void OsdOverlay::RenderMonochromeCard(HWND hwnd, int x, int y, int width, int he
 
         // Row 2: NVIDIA Reflex
         const float row2Y = cardY + ScaleF(81.0f, s);
-        Gdiplus::RectF rcLbl2(leftX, row2Y - ScaleF(11.0f, s), ScaleF(150.0f, s), ScaleF(22.0f, s));
+        Gdiplus::RectF rcLbl2(leftX, row2Y - ScaleF(11.0f, s), ScaleF(175.0f, s), ScaleF(22.0f, s));
         g.DrawString(L"NVIDIA Reflex", -1, &fontLabel, rcLbl2, &fmtLeft, &labelBrush);
 
         switch (cfg.reflexMode) {
@@ -314,26 +314,18 @@ void OsdOverlay::RenderMonochromeCard(HWND hwnd, int x, int y, int width, int he
                 break;
             }
             case ReflexModeSetting::LowLatency:
-                DrawMonochromeBadge(g, fontBadge, L"Reflex 1", rightX, row2Y, s, true);
+                DrawMonochromeBadge(g, fontBadge, L"ON", rightX, row2Y, s, true);
                 break;
             case ReflexModeSetting::LowLatencyWithBoost:
-                DrawMonochromeBadge(g, fontBadge, L"Reflex 1 + Boost", rightX, row2Y, s, true);
-                break;
-            case ReflexModeSetting::Reflex2FrameWarp:
-                if (slStatus.latewarpCurrentlyActive) {
-                    DrawMonochromeBadge(g, fontBadge, L"Reflex 2 Warp", rightX, row2Y, s, true);
-                } else {
-                    std::wstring txt = slStatus.latewarpSupported ? L"Reflex 2  Standby" : L"R1 + Boost";
-                    DrawMonochromeBadge(g, fontBadge, txt, rightX, row2Y, s, true);
-                }
+                DrawMonochromeBadge(g, fontBadge, L"ON + Boost", rightX, row2Y, s, true);
                 break;
         }
 
         // Clean compact footer
         Gdiplus::SolidBrush footBrush(Gdiplus::Color(125, 165, 165, 174));
         const wchar_t* footer = pinned_.load()
-                                    ? L"F8 Hide   \u00B7   F9 FG   \u00B7   F10 2\u00D7\u20136\u00D7   \u00B7   F11 Reflex   \u00B7   F12 Reload"
-                                    : L"F8 Pin   \u00B7   F9 FG   \u00B7   F10 2\u00D7\u20136\u00D7   \u00B7   F11 Reflex   \u00B7   F12 Reload";
+                                    ? L"F8 Hide  \u00B7  F9 FG  \u00B7  F10 2\u00D7\u20136\u00D7  \u00B7  F11 Reflex  \u00B7  F12 Reload"
+                                    : L"F8 Pin  \u00B7  F9 FG  \u00B7  F10 2\u00D7\u20136\u00D7  \u00B7  F11 Reflex  \u00B7  F12 Reload";
         Gdiplus::RectF rcFoot(leftX, cardY + ScaleF(97.0f, s), cardW - padX * 2.0f, ScaleF(16.0f, s));
         g.DrawString(footer, -1, &fontFoot, rcFoot, &fmtLeft, &footBrush);
     }

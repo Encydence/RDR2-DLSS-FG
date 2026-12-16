@@ -40,7 +40,6 @@ set(MOD_SOURCES
     src/hooks/ngx_interceptor.cpp
     src/hooks/resource_capture.cpp
     src/reflex2/camera_bridge.cpp
-    src/reflex2/raw_input_hook.cpp
     src/ui/osd_overlay.cpp
 )
 
@@ -56,7 +55,6 @@ set(MOD_HEADERS
     src/hooks/ngx_interceptor.h
     src/hooks/resource_capture.h
     src/reflex2/camera_bridge.h
-    src/reflex2/raw_input_hook.h
     src/ui/osd_overlay.h
 )
 
@@ -94,8 +92,6 @@ function(configure_mod_target target_name)
         gdi32
         gdiplus
         advapi32
-        psapi
-        version
     )
 
     if(TARGET minhook)

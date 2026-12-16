@@ -1,7 +1,6 @@
 #include "streamline/streamline_bridge.h"
 #include "core/logger.h"
 
-#include <winver.h>
 #include <algorithm>
 #include <filesystem>
 #include <iterator>
@@ -11,39 +10,6 @@
 namespace rdr2mod {
 
 namespace {
-
-constexpr sl::Feature kFeatureIdLatewarp = 6;
-
-struct FileVer {
-    uint16_t major = 0;
-    uint16_t minor = 0;
-    uint16_t build = 0;
-    uint16_t rev = 0;
-    bool valid = false;
-};
-
-FileVer ReadDllVersion(const std::filesystem::path& path) {
-    FileVer out{};
-    DWORD dummy = 0;
-    const DWORD size = GetFileVersionInfoSizeW(path.c_str(), &dummy);
-    if (size == 0) {
-        return out;
-    }
-    std::vector<BYTE> buf(size);
-    if (!GetFileVersionInfoW(path.c_str(), 0, size, buf.data())) {
-        return out;
-    }
-    VS_FIXEDFILEINFO* info = nullptr;
-    UINT len = 0;
-    if (VerQueryValueW(buf.data(), L"\\", reinterpret_cast<LPVOID*>(&info), &len) && info && len >= sizeof(VS_FIXEDFILEINFO)) {
-        out.major = HIWORD(info->dwFileVersionMS);
-        out.minor = LOWORD(info->dwFileVersionMS);
-        out.build = HIWORD(info->dwFileVersionLS);
-        out.rev   = LOWORD(info->dwFileVersionLS);
-        out.valid = true;
-    }
-    return out;
-}
 
 void StreamlineLogCallback(sl::LogType type, const char* msg) {
     if (!msg) return;
@@ -92,7 +58,6 @@ bool StreamlineBridge::LoadAndInit(const std::wstring& gameRootDir) {
     std::filesystem::path interposerPath = pluginDir / L"sl.interposer.dll";
 
     if (!std::filesystem::exists(interposerPath)) {
-        // Fallback: check game root directory directly
         interposerPath = std::filesystem::path(gameRootDir) / L"sl.interposer.dll";
         pluginDir = std::filesystem::path(gameRootDir);
     }
@@ -125,35 +90,11 @@ bool StreamlineBridge::LoadAndInit(const std::wstring& gameRootDir) {
     const std::wstring pluginDirStr = pluginDir.wstring();
     const wchar_t* pluginPaths[] = { pluginDirStr.c_str() };
 
-    std::vector<sl::Feature> requestedFeatures = {
+    const sl::Feature requestedFeatures[] = {
         sl::kFeatureDLSS_G,
         sl::kFeatureReflex,
         sl::kFeaturePCL,
     };
-
-    // Guard against mixed Streamline plugin versions (e.g., sl.latewarp 2.12.0 inside 2.14.x SDK),
-    // which causes latewarpEntry::slOnPluginStartup to throw an ABI exception in slSetD3DDevice().
-    const std::filesystem::path latewarpPath = pluginDir / L"sl.latewarp.dll";
-    if (std::filesystem::exists(latewarpPath)) {
-        const FileVer slVer = ReadDllVersion(interposerPath);
-        const FileVer lwVer = ReadDllVersion(latewarpPath);
-        LOG_INFO("Detected Streamline versions: sl.interposer=%u.%u.%u (valid=%d), sl.latewarp=%u.%u.%u (valid=%d).",
-                 slVer.major, slVer.minor, slVer.build, slVer.valid ? 1 : 0,
-                 lwVer.major, lwVer.minor, lwVer.build, lwVer.valid ? 1 : 0);
-        if (slVer.valid && lwVer.valid && (slVer.major != lwVer.major || slVer.minor != lwVer.minor)) {
-            LOG_WARN(
-                "Skipping sl.latewarp.dll (v%u.%u.%u) because it does not match sl.interposer.dll (v%u.%u.%u)! "
-                "To enable Reflex 2 Frame Warp without crashing, place matching Streamline DLLs (e.g. all v%u.%u.x) in streamline\\.",
-                lwVer.major, lwVer.minor, lwVer.build,
-                slVer.major, slVer.minor, slVer.build,
-                lwVer.major, lwVer.minor);
-        } else {
-            LOG_INFO("sl.latewarp.dll version matches Streamline runtime - requesting Reflex 2 Frame Warp.");
-            requestedFeatures.push_back(kFeatureIdLatewarp);
-        }
-    } else {
-        LOG_INFO("sl.latewarp.dll not found in '%ls' - running with DLSS-G + Reflex 1.", pluginDirStr.c_str());
-    }
 
     sl::Preferences pref{};
     pref.showConsole = false;
@@ -165,9 +106,9 @@ bool StreamlineBridge::LoadAndInit(const std::wstring& gameRootDir) {
     pref.flags = static_cast<sl::PreferenceFlags>(
         static_cast<uint64_t>(sl::PreferenceFlags::eUseManualHooking) |
         static_cast<uint64_t>(sl::PreferenceFlags::eUseFrameBasedResourceTagging));
-    pref.featuresToLoad = requestedFeatures.data();
-    pref.numFeaturesToLoad = static_cast<uint32_t>(requestedFeatures.size());
-    pref.applicationId = 231313132; // Community RDR2 Streamline App ID
+    pref.featuresToLoad = requestedFeatures;
+    pref.numFeaturesToLoad = static_cast<uint32_t>(std::size(requestedFeatures));
+    pref.applicationId = 231313132;
     pref.engine = sl::EngineType::eCustom;
     pref.engineVersion = "RAGE-RDR2";
     pref.renderAPI = sl::RenderAPI::eD3D12;
@@ -183,7 +124,7 @@ bool StreamlineBridge::LoadAndInit(const std::wstring& gameRootDir) {
     }
 
     status_.initialized = true;
-    LOG_INFO("Streamline initialized successfully (DX12, manual hooking + frame-based tagging).");
+    LOG_INFO("Streamline initialized successfully (DX12, DLSS-G + Reflex + PCL).");
     return true;
 }
 
@@ -238,11 +179,6 @@ void StreamlineBridge::ResolveFeatureExports() {
     if (status_.pclSupported) {
         resolveFeature(sl::kFeaturePCL, "slPCLSetMarker", fnPCLSetMarker_);
     }
-
-    if (status_.latewarpSupported) {
-        resolveFeature(kFeatureIdLatewarp, "slLatewarpSetOptions", fnLatewarpSetOptions_);
-        resolveFeature(kFeatureIdLatewarp, "slLatewarpGetState", fnLatewarpGetState_);
-    }
 }
 
 bool StreamlineBridge::BindD3D12Device(ID3D12Device* device, IDXGIAdapter* adapter) {
@@ -251,7 +187,6 @@ bool StreamlineBridge::BindD3D12Device(ID3D12Device* device, IDXGIAdapter* adapt
         return false;
     }
 
-    // Already bound to this NVIDIA device (D3D12CreateDevice returns the same singleton per adapter)
     if (boundDevice_ == device) {
         return true;
     }
@@ -261,7 +196,6 @@ bool StreamlineBridge::BindD3D12Device(ID3D12Device* device, IDXGIAdapter* adapt
     if (adapter) {
         DXGI_ADAPTER_DESC desc{};
         if (SUCCEEDED(adapter->GetDesc(&desc))) {
-            // Skip non-NVIDIA adapters (iGPU / Microsoft Basic Render Driver) during RDR2's startup probe
             if (desc.VendorId != 0x10DE) {
                 LOG_INFO("Skipping non-NVIDIA D3D12 adapter: %ls (Vendor=0x%04X).", desc.Description, desc.VendorId);
                 return false;
@@ -298,7 +232,6 @@ bool StreamlineBridge::BindD3D12Device(ID3D12Device* device, IDXGIAdapter* adapt
     status_.dlssgSupported = checkFeature(sl::kFeatureDLSS_G, "DLSS Frame Generation (sl.dlss_g)");
     status_.reflexSupported = checkFeature(sl::kFeatureReflex, "NVIDIA Reflex (sl.reflex)");
     status_.pclSupported = checkFeature(sl::kFeaturePCL, "PC Latency Markers (sl.pcl)");
-    status_.latewarpSupported = checkFeature(kFeatureIdLatewarp, "Reflex 2 Frame Warp (sl.latewarp)");
 
     ResolveFeatureExports();
 
@@ -341,7 +274,6 @@ bool StreamlineBridge::EnsureFrameToken(uint32_t frameIndex) {
         return false;
     }
     currentFrameToken_ = token;
-    inputMarkedThisFrame_.store(false, std::memory_order_release);
     return true;
 }
 
@@ -356,11 +288,8 @@ bool StreamlineBridge::BeginNextFrame(uint32_t nextFrameIndex) {
             return false;
         }
         currentFrameToken_ = token;
-        inputMarkedThisFrame_.store(false, std::memory_order_release);
     }
 
-    // Call slReflexSleep at the START of the new frame (right after previous Present returns),
-    // NOT before Present(), so Streamline's async present thread is never stalled!
     if (fnReflexSleep_ && token) {
         const ModConfig cfg = ConfigManager::Instance().GetSnapshot();
         if (cfg.reflexMode != ReflexModeSetting::Off || cfg.dlssgMode != DLSSGModeSetting::Off) {
@@ -379,23 +308,6 @@ void StreamlineBridge::MarkSimulationStart() {
 void StreamlineBridge::MarkSimulationEnd() {
     if (fnPCLSetMarker_ && currentFrameToken_) {
         fnPCLSetMarker_(sl::PCLMarker::eSimulationEnd, *currentFrameToken_);
-    }
-}
-
-void StreamlineBridge::MarkInputSample() {
-    // Emit eInputSample at most once per frame token so 1000-8000Hz mouse polling
-    // never floods sl.pcl / sl.reflex or races across threads during rapid mouse moves.
-    if (inputMarkedThisFrame_.exchange(true, std::memory_order_acq_rel)) {
-        return;
-    }
-    sl::FrameToken* token = nullptr;
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        token = currentFrameToken_;
-    }
-    if (fnPCLSetMarker_ && token) {
-        // 6 = INPUT_SAMPLE marker value in NVIDIA Reflex / PCL ABI
-        fnPCLSetMarker_(static_cast<sl::PCLMarker>(6), *token);
     }
 }
 
@@ -427,7 +339,6 @@ void StreamlineBridge::PreparePresent(
     ID3D12CommandList* cmdList,
     const FrameResources& resources,
     const sl::Constants& constants,
-    const sl::LatewarpOptions& latewarpOpts,
     uint32_t backbufferWidth,
     uint32_t backbufferHeight,
     DXGI_FORMAT backbufferFormat,
@@ -439,7 +350,6 @@ void StreamlineBridge::PreparePresent(
 
     const ModConfig cfg = ConfigManager::Instance().GetSnapshot();
 
-    // 1. Submit per-frame common constants (camera matrices, jitter, mvec scale, depth inversion)
     if (fnSetConstants_) {
         const sl::Result constRes = fnSetConstants_(constants, *currentFrameToken_, mainViewport_);
         if (constRes != sl::Result::eOk) {
@@ -447,7 +357,6 @@ void StreamlineBridge::PreparePresent(
         }
     }
 
-    // 2. Tag intercepted RDR2 depth, motion vectors, and HUD-less color buffers
     if (fnSetTagForFrame_ && resources.validThisFrame) {
         std::vector<sl::Resource> ownedResources;
         std::vector<sl::ResourceTag> tags;
@@ -491,9 +400,6 @@ void StreamlineBridge::PreparePresent(
             tags.emplace_back(&ownedResources.back(), sl::kBufferTypeMotionVectors, sl::ResourceLifecycle::eValidUntilPresent, &ext);
         }
 
-        // Only tag DLSS Output as HUDLessColor if its format matches the swapchain backbuffer
-        // (RDR2's DLSS Output is usually pre-tonemap linear FP16 while the backbuffer is post-tonemap UNORM;
-        // feeding mismatched pre-tonemap HDR as HUDLessColor breaks Streamline's HUD/crosshair mask).
         const bool hudlessFormatMatches = (resources.hudlessFormat == backbufferFormat);
         static bool s_loggedHudlessSkip = false;
         if (cfg.enableHudlessCapture && resources.hudlessColor && hudlessFormatMatches) {
@@ -519,9 +425,6 @@ void StreamlineBridge::PreparePresent(
         }
 
         if (!tags.empty()) {
-            // Pass nullptr for cmdBuffer: our ResourceCapturePool already copied and transitioned
-            // these resources to NON_PIXEL_SHADER_RESOURCE on RDR2's open command list during
-            // EvaluateFeature, so passing a closed command list during Present would be invalid in D3D12.
             (void)cmdList;
             fnSetTagForFrame_(
                 *currentFrameToken_,
@@ -532,37 +435,9 @@ void StreamlineBridge::PreparePresent(
         }
     }
 
-    // 3. Resolve DLSS-G vs Reflex 2 Latewarp coexistence policy
-    const bool wantDlssg = (cfg.dlssgMode != DLSSGModeSetting::Off) && status_.dlssgSupported && resources.validThisFrame;
-    const bool wantLatewarp = (cfg.reflexMode == ReflexModeSetting::Reflex2FrameWarp) && status_.latewarpSupported && resources.validThisFrame;
+    const bool allowDlssg = (cfg.dlssgMode != DLSSGModeSetting::Off) && status_.dlssgSupported && resources.validThisFrame;
 
-    bool allowDlssg = wantDlssg;
-    bool allowLatewarp = wantLatewarp;
-
-    if (wantDlssg && wantLatewarp) {
-        switch (cfg.coexistencePolicy) {
-            case CoexistencePolicy::PreferFrameGen:
-                allowDlssg = true;
-                allowLatewarp = false; // Fall back to Reflex 1+Boost while DLSS-G is running
-                break;
-            case CoexistencePolicy::PreferReflex2:
-                allowDlssg = false;
-                allowLatewarp = true;
-                break;
-            case CoexistencePolicy::ForceBoth:
-                allowDlssg = true;
-                allowLatewarp = true;
-                break;
-        }
-    }
-
-    // 4. Configure Reflex 1/Low Latency first (mandatory prerequisite for both DLSS-G and Reflex 2)
     ApplyReflexOptions(cfg, allowDlssg);
-
-    // 5. Configure Reflex 2 Frame Warp (Latewarp)
-    ApplyLatewarpOptions(cfg, latewarpOpts, allowLatewarp);
-
-    // 6. Configure DLSS Frame Generation (2x/3x/4x/Dynamic)
     ApplyDLSSGOptions(cfg, resources, backbufferWidth, backbufferHeight, backbufferFormat, backbufferCount, allowDlssg);
 }
 
@@ -573,7 +448,6 @@ void StreamlineBridge::ApplyReflexOptions(const ModConfig& cfg, bool dlssgWillRu
 
     sl::ReflexOptions opts{};
     if (dlssgWillRun) {
-        // NVIDIA Streamline requires Reflex Low Latency to be active whenever DLSS-G is enabled.
         opts.mode = (cfg.reflexMode == ReflexModeSetting::LowLatency)
                         ? sl::ReflexMode::eLowLatency
                         : sl::ReflexMode::eLowLatencyWithBoost;
@@ -586,7 +460,6 @@ void StreamlineBridge::ApplyReflexOptions(const ModConfig& cfg, bool dlssgWillRu
                 opts.mode = sl::ReflexMode::eLowLatency;
                 break;
             case ReflexModeSetting::LowLatencyWithBoost:
-            case ReflexModeSetting::Reflex2FrameWarp:
                 opts.mode = sl::ReflexMode::eLowLatencyWithBoost;
                 break;
         }
@@ -595,23 +468,6 @@ void StreamlineBridge::ApplyReflexOptions(const ModConfig& cfg, bool dlssgWillRu
     opts.frameLimitUs = (cfg.reflexFpsCap > 0) ? (1000000u / cfg.reflexFpsCap) : 0u;
     opts.useMarkersToOptimize = true;
     fnReflexSetOptions_(opts);
-}
-
-void StreamlineBridge::ApplyLatewarpOptions(const ModConfig& cfg, const sl::LatewarpOptions& incoming, bool allowLatewarp) {
-    if (!fnLatewarpSetOptions_) {
-        status_.latewarpCurrentlyActive = false;
-        return;
-    }
-
-    sl::LatewarpOptions opts = incoming;
-    opts.latewarpActive = allowLatewarp ? sl::LatewarpMode::eOn : sl::LatewarpMode::eOff;
-    opts.latewarpActiveWithCameraUpdate = allowLatewarp && cfg.useRawInputPrediction;
-
-    const sl::Result r = fnLatewarpSetOptions_(mainViewport_, opts);
-    status_.latewarpCurrentlyActive = allowLatewarp && (r == sl::Result::eOk);
-    if (allowLatewarp && r != sl::Result::eOk) {
-        LOG_DEBUG("slLatewarpSetOptions returned %d (falling back to Reflex Low Latency).", static_cast<int>(r));
-    }
 }
 
 void StreamlineBridge::ApplyDLSSGOptions(
