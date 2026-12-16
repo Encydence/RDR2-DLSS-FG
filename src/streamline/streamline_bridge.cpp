@@ -35,10 +35,10 @@ FileVer ReadDllVersion(const std::filesystem::path& path) {
     VS_FIXEDFILEINFO* info = nullptr;
     UINT len = 0;
     if (VerQueryValueW(buf.data(), L"\\", reinterpret_cast<LPVOID*>(&info), &len) && info && len >= sizeof(VS_FIXEDFILEINFO)) {
-        out.major = HIWORD(info->FileVersionMS);
-        out.minor = LOWORD(info->FileVersionMS);
-        out.build = HIWORD(info->FileVersionLS);
-        out.rev   = LOWORD(info->FileVersionLS);
+      out.major = HIWORD(info->dwFileVersionMS);
+      out.minor = LOWORD(info->dwFileVersionMS);
+      out.build = HIWORD(info->dwFileVersionLS);
+      out.rev   = LOWORD(info->dwFileVersionLS);
         out.valid = true;
     }
     return out;
