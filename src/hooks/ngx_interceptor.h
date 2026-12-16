@@ -67,9 +67,11 @@ private:
     }
 
     static constexpr uint32_t kNGXFeatureSuperSampling = 1;
-    static constexpr int kDLSSFlagDepthInverted = 1 << 2;
-    static constexpr int kDLSSFlagMVLowRes      = 1 << 3;
-    static constexpr int kDLSSFlagMVJittered    = 1 << 4;
+    // Exact bit positions from NVIDIA nvsdk_ngx_defs.h (NVSDK_NGX_DLSS_Feature_Flags)
+    static constexpr int kDLSSFlagIsHDR         = 1 << 0;
+    static constexpr int kDLSSFlagMVLowRes      = 1 << 1;
+    static constexpr int kDLSSFlagMVJittered    = 1 << 2;
+    static constexpr int kDLSSFlagDepthInverted = 1 << 3;
 
     using PFN_CreateFeature = NVSDK_NGX_Result(__cdecl*)(
         ID3D12GraphicsCommandList*,

@@ -353,6 +353,16 @@ void DX12Hook::PrePresentCommon(IDXGISwapChain* swapChain) {
     // Poll hotkeys (F9/F10/F11/F12)
     HotkeyManager::Instance().Poll();
 
+    // Streamline sl.dlss_g requires IDXGISwapChain3::GetCurrentBackBufferIndex() to be called
+    // once per frame on its proxy swapchain to keep frame tracking synchronized (fixes
+    // eDLSSGStatusFailGetCurrentBackBufferIndexNotCalled in RDR2).
+    if (swapChain) {
+        Microsoft::WRL::ComPtr<IDXGISwapChain3> sc3;
+        if (SUCCEEDED(swapChain->QueryInterface(IID_PPV_ARGS(&sc3))) && sc3) {
+            (void)sc3->GetCurrentBackBufferIndex();
+        }
+    }
+
     // Refresh swapchain dimensions if needed
     if (backbufferWidth_ == 0 || backbufferHeight_ == 0) {
         DXGI_SWAP_CHAIN_DESC desc{};

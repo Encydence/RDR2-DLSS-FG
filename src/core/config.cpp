@@ -74,6 +74,8 @@ bool ConfigManager::Load(const std::wstring& iniPath) {
     cfg.enableHudlessCapture = ReadBool(L"DLSS_FrameGeneration", L"EnableHUDLessCapture", true, iniPath_);
     cfg.enableUiRecomposition = ReadBool(L"DLSS_FrameGeneration", L"EnableUIRecomposition", false, iniPath_);
     cfg.disableDuringLoadingOrMenus = ReadBool(L"DLSS_FrameGeneration", L"DisableDuringMenus", true, iniPath_);
+    cfg.mvScaleMultiplierX = ReadFloat(L"DLSS_FrameGeneration", L"MVScaleMultiplierX", 1.0f, iniPath_);
+    cfg.mvScaleMultiplierY = ReadFloat(L"DLSS_FrameGeneration", L"MVScaleMultiplierY", 1.0f, iniPath_);
 
     cfg.reflexMode = static_cast<ReflexModeSetting>(
         std::clamp(ReadInt(L"Reflex2", L"Mode", 3, iniPath_), 0, 3));

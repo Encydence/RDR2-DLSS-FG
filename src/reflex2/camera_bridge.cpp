@@ -282,8 +282,8 @@ void CameraBridge::BuildFrameData(
     //   Streamline: uvVelocity    = rawMV * slMvecScale  (where uv = pixel / activeRenderSize)
     const uint32_t mvNormW = res.renderWidth  > 0 ? res.renderWidth  : (res.mvecWidth  > 0 ? res.mvecWidth  : width);
     const uint32_t mvNormH = res.renderHeight > 0 ? res.renderHeight : (res.mvecHeight > 0 ? res.mvecHeight : height);
-    const float slMvScaleX = (mvNormW > 0) ? (res.mvScaleX / static_cast<float>(mvNormW)) : res.mvScaleX;
-    const float slMvScaleY = (mvNormH > 0) ? (res.mvScaleY / static_cast<float>(mvNormH)) : res.mvScaleY;
+    const float slMvScaleX = ((mvNormW > 0) ? (res.mvScaleX / static_cast<float>(mvNormW)) : res.mvScaleX) * cfg.mvScaleMultiplierX;
+    const float slMvScaleY = ((mvNormH > 0) ? (res.mvScaleY / static_cast<float>(mvNormH)) : res.mvScaleY) * cfg.mvScaleMultiplierY;
 
     outConstants = sl::Constants{};
     outConstants.cameraViewToClip = viewToClip;
@@ -294,6 +294,11 @@ void CameraBridge::BuildFrameData(
 
     outConstants.jitterOffset = {res.jitterX, res.jitterY};
     outConstants.mvecScale = {slMvScaleX, slMvScaleY};
+    outConstants.cameraPinholeOffset = {0.0f, 0.0f};
+    outConstants.cameraPos   = {0.0f, 0.0f, 0.0f};
+    outConstants.cameraUp    = {0.0f, 1.0f, 0.0f};
+    outConstants.cameraRight = {1.0f, 0.0f, 0.0f};
+    outConstants.cameraFwd   = {0.0f, 0.0f, 1.0f};
     outConstants.cameraNear = cfg.nearPlane;
     outConstants.cameraFar = cfg.farPlane;
     outConstants.cameraFOV = fovYRad;

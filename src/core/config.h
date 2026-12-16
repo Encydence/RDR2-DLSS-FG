@@ -39,6 +39,8 @@ struct ModConfig {
     bool enableHudlessCapture = true; // Capture DLSS output before HUD pass to prevent HUD ghosting
     bool enableUiRecomposition = false;
     bool disableDuringLoadingOrMenus = true;
+    float mvScaleMultiplierX = 1.0f;  // Fine-tuning multiplier (use -1.0 to invert X MV axis if needed)
+    float mvScaleMultiplierY = 1.0f;  // Fine-tuning multiplier (use -1.0 to invert Y MV axis if needed)
 
     // NVIDIA Reflex & Reflex 2 (Frame Warp / Latewarp)
     ReflexModeSetting reflexMode = ReflexModeSetting::Reflex2FrameWarp;
