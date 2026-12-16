@@ -103,6 +103,7 @@ private:
     std::atomic<bool> queueHooked_{false};
     std::atomic<HWND> gameHwnd_{nullptr};
     std::atomic<uint32_t> frameCounter_{0};
+    std::atomic<bool> simEndedThisFrame_{false};
 
     ID3D12Device* device_ = nullptr;
     ID3D12CommandQueue* directQueue_ = nullptr;

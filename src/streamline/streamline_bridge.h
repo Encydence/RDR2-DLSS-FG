@@ -96,6 +96,7 @@ public:
 
     HMODULE GetInterposerModule() const { return interposerModule_; }
     StreamlineRuntimeStatus GetStatus() const;
+    float QueryAveragePcLatencyMs();
 
 private:
     StreamlineBridge() = default;

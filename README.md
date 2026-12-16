@@ -4,7 +4,7 @@ A native C++20 DirectX 12 mod for **Red Dead Redemption 2** that integrates **NV
 
 - **DLSS Frame Generation (DLSS-FG)** — 2× Frame Generation on RTX 40/50 GPUs and Multi-Frame Generation (3×–6× & Dynamic MFG) on RTX 50-series GPUs.
 - **NVIDIA Reflex Low Latency (+ Boost)** & **PC Latency (PCL)** frame markers (`SimulationStart`, `RenderSubmit`, `Present`).
-- **In-game OSD** — resolution- and DPI-independent (`UnitPixel`), click-through, top-right status overlay with a live native / post-FG FPS counter, smooth fade-in/out, and optional pinning (`F8`).
+- **In-game OSD** — resolution- and DPI-independent (`UnitPixel`), click-through, top-right status overlay with live average PC latency (`ms`), native / post-FG FPS counter, smooth fade-in/out, and optional pinning (`F8`).
 - **Persistent Settings** — every hotkey change is automatically saved to `RDR2_DLSS_FG.ini` and restored on the next session.
 
 > **Single-Player Only:** Do **not** use this mod in *Red Dead Online*. Modifying DXGI/NGX libraries in multiplayer may trigger anti-cheat enforcement.
@@ -77,7 +77,7 @@ All hotkey changes are persisted automatically to `RDR2_DLSS_FG.ini`.
 | **NGX Interceptor & GPU Ring Buffer** | `src/hooks/ngx_interceptor.*`, `src/hooks/resource_capture.*` | Hooks `_nvngx.dll` (`NVSDK_NGX_D3D12_CreateFeature` / `EvaluateFeature`) via `NVSDK_NGX_Parameter` to capture Depth (Reversed-Z), Motion Vectors (`Pixel +, +`), Jitter, Subrect extents, and Reset flags into an 8-frame GPU ring buffer paired 1:1 with `Present` via a thread-safe FIFO queue. |
 | **Streamline Bridge** | `src/streamline/streamline_bridge.*`, `src/streamline/sl_abi_compat.h` | Dynamically loads `sl.interposer.dll` and feature plugins (`sl.dlss_g`, `sl.reflex`, `sl.pcl`). |
 | **Camera Constants Bridge** | `src/camera/camera_bridge.*` | Normalizes NGX pixel-space motion vectors to Streamline `[-1, 1]` UV space and constructs per-frame `sl::Constants`. |
-| **In-game OSD & Config** | `src/ui/osd_overlay.*`, `src/core/config.*`, `src/core/hotkeys.*` | Click-through GDI+ per-pixel alpha overlay in the top-right corner with live native/post-FG FPS display, `UnitPixel` 4K auto-scaling, smooth fade-in/out, and automatic INI persistence. |
+| **In-game OSD & Config** | `src/ui/osd_overlay.*`, `src/core/config.*`, `src/core/hotkeys.*` | Click-through GDI+ per-pixel alpha overlay in the top-right corner with live average PC latency, native/post-FG FPS display, `UnitPixel` 4K auto-scaling, smooth fade-in/out, and automatic INI persistence. |
 
 ---
 

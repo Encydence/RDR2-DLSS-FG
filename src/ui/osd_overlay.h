@@ -20,7 +20,7 @@ public:
     void Shutdown();
 
     void ShowNotification(const std::string& message, uint32_t durationMs = 3800);
-    void UpdateFps(float nativeFps, float fgFps);
+    void UpdateMetrics(float nativeFps, float fgFps, float avgPcLatencyMs);
     void TogglePinned();
     void SetPinned(bool pinned);
     bool IsPinned() const { return pinned_.load(); }
@@ -43,6 +43,7 @@ private:
     std::atomic<float> uiScale_{1.0f};
     std::atomic<float> nativeFps_{0.0f};
     std::atomic<float> fgFps_{0.0f};
+    std::atomic<float> pcLatencyMs_{-1.0f};
 
     std::string lastBannerText_;
     std::thread uiThread_;

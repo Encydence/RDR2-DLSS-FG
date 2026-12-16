@@ -332,6 +332,9 @@ void STDMETHODCALLTYPE DX12Hook::Hooked_ExecuteCommandLists(
     auto& self = Instance();
     const bool isDirect = (selfQueue == self.directQueue_);
     if (isDirect) {
+        if (!self.simEndedThisFrame_.exchange(true, std::memory_order_acq_rel)) {
+            StreamlineBridge::Instance().MarkSimulationEnd();
+        }
         StreamlineBridge::Instance().MarkRenderSubmitStart();
         if (numCommandLists > 0 && ppCommandLists) {
             self.lastDirectCmdList_ = ppCommandLists[numCommandLists - 1];
@@ -424,7 +427,8 @@ void DX12Hook::PostPresentCommon() {
     if (elapsedSec >= 0.35 && fpsWindowFrames_ > 0) {
         const float nativeFps = static_cast<float>(static_cast<double>(fpsWindowFrames_) / elapsedSec);
         const float fgFps = static_cast<float>(fpsWindowPresentedSum_ / elapsedSec);
-        OsdOverlay::Instance().UpdateFps(nativeFps, fgFps);
+        const float avgPcLatencyMs = sl.QueryAveragePcLatencyMs();
+        OsdOverlay::Instance().UpdateMetrics(nativeFps, fgFps, avgPcLatencyMs);
         fpsWindowStartQpc_ = nowQpc.QuadPart;
         fpsWindowFrames_ = 0;
         fpsWindowPresentedSum_ = 0.0;
@@ -433,6 +437,7 @@ void DX12Hook::PostPresentCommon() {
     // Advance to the next frame token, run Reflex Sleep at start of frame N+1, then mark SimulationStart
     const uint32_t nextFrameIdx = frameCounter_.fetch_add(1) + 1;
     sl.BeginNextFrame(nextFrameIdx);
+    simEndedThisFrame_.store(false, std::memory_order_release);
     sl.MarkSimulationStart();
 }
 

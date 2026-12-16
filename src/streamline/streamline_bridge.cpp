@@ -531,6 +531,39 @@ StreamlineRuntimeStatus StreamlineBridge::GetStatus() const {
     return status_;
 }
 
+float StreamlineBridge::QueryAveragePcLatencyMs() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!status_.initialized || !fnReflexGetState_) {
+        return -1.0f;
+    }
+
+    sl::ReflexState state{};
+    if (fnReflexGetState_(state) != sl::Result::eOk || !state.latencyReportAvailable) {
+        return -1.0f;
+    }
+
+    double sumUs = 0.0;
+    uint32_t validCount = 0;
+    for (const auto& r : state.frameReport) {
+        const uint64_t startUs = (r.simStartTime > 0)
+                                     ? r.simStartTime
+                                     : ((r.renderSubmitStartTime > 0) ? r.renderSubmitStartTime : r.presentStartTime);
+        if (startUs > 0 && r.gpuRenderEndTime > startUs) {
+            const uint64_t totalUs = r.gpuRenderEndTime - startUs;
+            // Ignore loading-screen or Alt-Tab stalls (> 2 s)
+            if (totalUs < 2000000ULL) {
+                sumUs += static_cast<double>(totalUs);
+                ++validCount;
+            }
+        }
+    }
+
+    if (validCount == 0) {
+        return -1.0f;
+    }
+    return static_cast<float>((sumUs / static_cast<double>(validCount)) / 1000.0);
+}
+
 void StreamlineBridge::Shutdown() {
     std::lock_guard<std::mutex> lock(mutex_);
     if (status_.initialized && fnShutdown_) {

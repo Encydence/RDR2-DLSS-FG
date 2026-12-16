@@ -20,7 +20,7 @@ namespace rdr2mod {
 namespace {
 
 constexpr wchar_t kOverlayClassName[] = L"RDR2_DLSS_FG_OSD";
-constexpr int kBaseCardWidth    = 408;
+constexpr int kBaseCardWidth    = 448;
 constexpr int kBaseCardHeight   = 118;
 constexpr int kBaseShadowPad    = 10;
 constexpr int kBaseScreenMargin = 20;
@@ -147,9 +147,12 @@ void OsdOverlay::ShowNotification(const std::string& message, uint32_t durationM
     dirty_.store(true);
 }
 
-void OsdOverlay::UpdateFps(float nativeFps, float fgFps) {
+void OsdOverlay::UpdateMetrics(float nativeFps, float fgFps, float avgPcLatencyMs) {
     nativeFps_.store(nativeFps, std::memory_order_relaxed);
     fgFps_.store(fgFps, std::memory_order_relaxed);
+    if (avgPcLatencyMs >= 0.0f) {
+        pcLatencyMs_.store(avgPcLatencyMs, std::memory_order_relaxed);
+    }
     dirty_.store(true);
 }
 
@@ -269,40 +272,47 @@ void OsdOverlay::RenderMonochromeCard(HWND hwnd, int x, int y, int width, int he
 
         // Header
         Gdiplus::SolidBrush titleBrush(Gdiplus::Color(242, 244, 244, 248));
-        Gdiplus::RectF rcTitle(leftX, cardY + ScaleF(8.0f, s), cardW * 0.36f, ScaleF(22.0f, s));
+        Gdiplus::RectF rcTitle(leftX, cardY + ScaleF(8.0f, s), cardW * 0.34f, ScaleF(22.0f, s));
         g.DrawString(L"RDR2  \u00B7  DLSS-FG", -1, &fontTitle, rcTitle, &fmtLeft, &titleBrush);
 
-        // Header right side: native/FG FPS counter + Pinned/Toast status
+        // Header right side: avg PC latency (left of FPS) + native/FG FPS + Pinned/Toast status
+        const float latMs = pcLatencyMs_.load(std::memory_order_relaxed);
         const float natFps = nativeFps_.load(std::memory_order_relaxed);
         const float outFps = fgFps_.load(std::memory_order_relaxed);
         const bool showToast = !bannerMsg.empty() && (GetTickCount64() < toastUntilTick_.load());
 
         std::wstring rightHeader;
+        auto appendSegment = [&](const std::wstring& seg) {
+            if (seg.empty()) return;
+            if (!rightHeader.empty()) {
+                rightHeader += L" \u00B7 ";
+            }
+            rightHeader += seg;
+        };
+
+        if (latMs >= 0.05f) {
+            wchar_t latBuf[32]{};
+            swprintf_s(latBuf, L"%.1f ms", latMs);
+            appendSegment(latBuf);
+        }
+
         if (natFps >= 0.5f) {
             wchar_t fpsBuf[48]{};
             const int nInt = static_cast<int>(std::lround(natFps));
             const int fInt = static_cast<int>(std::lround(outFps));
             swprintf_s(fpsBuf, L"%d/%d FPS", nInt, fInt);
-            rightHeader = fpsBuf;
+            appendSegment(fpsBuf);
         }
 
-        std::wstring rightStatus;
         if (showToast) {
-            rightStatus = Utf8ToWide(bannerMsg);
+            appendSegment(Utf8ToWide(bannerMsg));
         } else if (pinned_.load()) {
-            rightStatus = L"Pinned";
-        }
-
-        if (!rightStatus.empty()) {
-            if (!rightHeader.empty()) {
-                rightHeader += L"  \u00B7  ";
-            }
-            rightHeader += rightStatus;
+            appendSegment(L"Pinned");
         }
 
         if (!rightHeader.empty()) {
             Gdiplus::SolidBrush toastBrush(Gdiplus::Color(186, 192, 192, 200));
-            Gdiplus::RectF rcToast(cardX + cardW * 0.38f, cardY + ScaleF(8.0f, s), cardW * 0.62f - padX, ScaleF(22.0f, s));
+            Gdiplus::RectF rcToast(cardX + cardW * 0.35f, cardY + ScaleF(8.0f, s), cardW * 0.65f - padX, ScaleF(22.0f, s));
             g.DrawString(rightHeader.c_str(), -1, &fontToast, rcToast, &fmtRight, &toastBrush);
         }
 
