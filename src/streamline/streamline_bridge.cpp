@@ -1,6 +1,6 @@
 #include "streamline/streamline_bridge.h"
 #include "core/logger.h"
-
+#include <winver.h>
 #include <algorithm>
 #include <filesystem>
 #include <iterator>
