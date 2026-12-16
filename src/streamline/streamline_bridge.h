@@ -130,6 +130,7 @@ private:
 
     mutable std::mutex mutex_;
     HMODULE interposerModule_ = nullptr;
+    ID3D12Device* boundDevice_ = nullptr;
     StreamlineRuntimeStatus status_{};
     sl::FrameToken* currentFrameToken_ = nullptr;
     sl::ViewportHandle mainViewport_{0};

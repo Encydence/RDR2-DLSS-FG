@@ -94,6 +94,7 @@ function(configure_mod_target target_name)
         gdi32
         advapi32
         psapi
+        version
     )
 
     if(TARGET minhook)

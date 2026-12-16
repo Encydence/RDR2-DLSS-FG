@@ -18,6 +18,8 @@ namespace rdr2mod {
 
 namespace {
 
+thread_local bool g_inPresent = false;
+
 // Standard COM vtable indices for DXGI / D3D12 interfaces
 constexpr size_t kVTableIdx_IDXGIFactory_CreateSwapChain         = 10;
 constexpr size_t kVTableIdx_IDXGIFactory2_CreateSwapChainForHwnd = 15;
@@ -211,13 +213,13 @@ HRESULT WINAPI DX12Hook::Hooked_D3D12CreateDevice(
                 pAdapter->QueryInterface(IID_PPV_ARGS(&adapter));
             }
 
-            {
-                std::lock_guard<std::mutex> lock(self.mutex_);
-                self.device_ = d3d12Dev.Get();
+            if (StreamlineBridge::Instance().BindD3D12Device(d3d12Dev.Get(), adapter.Get())) {
+                {
+                    std::lock_guard<std::mutex> lock(self.mutex_);
+                    self.device_ = d3d12Dev.Get();
+                }
+                StreamlineBridge::Instance().UpgradeInterface(ppDevice);
             }
-
-            StreamlineBridge::Instance().BindD3D12Device(d3d12Dev.Get(), adapter.Get());
-            StreamlineBridge::Instance().UpgradeInterface(ppDevice);
         }
     }
 
@@ -400,9 +402,14 @@ void DX12Hook::PostPresentCommon() {
 
 HRESULT STDMETHODCALLTYPE DX12Hook::Hooked_Present(IDXGISwapChain* selfSwap, UINT syncInterval, UINT flags) {
     auto& self = Instance();
+    if (g_inPresent) {
+        return self.origPresent_(selfSwap, syncInterval, flags);
+    }
+    g_inPresent = true;
     self.PrePresentCommon(selfSwap);
     const HRESULT hr = self.origPresent_(selfSwap, syncInterval, flags);
     self.PostPresentCommon();
+    g_inPresent = false;
     return hr;
 }
 
@@ -412,9 +419,14 @@ HRESULT STDMETHODCALLTYPE DX12Hook::Hooked_Present1(
     UINT flags,
     const DXGI_PRESENT_PARAMETERS* presentParameters) {
     auto& self = Instance();
+    if (g_inPresent) {
+        return self.origPresent1_(selfSwap, syncInterval, flags, presentParameters);
+    }
+    g_inPresent = true;
     self.PrePresentCommon(selfSwap);
     const HRESULT hr = self.origPresent1_(selfSwap, syncInterval, flags, presentParameters);
     self.PostPresentCommon();
+    g_inPresent = false;
     return hr;
 }
 

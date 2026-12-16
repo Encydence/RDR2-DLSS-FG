@@ -13,6 +13,37 @@ namespace {
 
 constexpr sl::Feature kFeatureIdLatewarp = 6;
 
+struct FileVer {
+    uint16_t major = 0;
+    uint16_t minor = 0;
+    uint16_t build = 0;
+    uint16_t rev = 0;
+    bool valid = false;
+};
+
+FileVer ReadDllVersion(const std::filesystem::path& path) {
+    FileVer out{};
+    DWORD dummy = 0;
+    const DWORD size = GetFileVersionInfoSizeW(path.c_str(), &dummy);
+    if (size == 0) {
+        return out;
+    }
+    std::vector<BYTE> buf(size);
+    if (!GetFileVersionInfoW(path.c_str(), 0, size, buf.data())) {
+        return out;
+    }
+    VS_FIXEDFILEINFO* info = nullptr;
+    UINT len = 0;
+    if (VerQueryValueW(buf.data(), L"\\", reinterpret_cast<LPVOID*>(&info), &len) && info && len >= sizeof(VS_FIXEDFILEINFO)) {
+        out.major = HIWORD(info->FileVersionMS);
+        out.minor = LOWORD(info->FileVersionMS);
+        out.build = HIWORD(info->FileVersionLS);
+        out.rev   = LOWORD(info->FileVersionLS);
+        out.valid = true;
+    }
+    return out;
+}
+
 void StreamlineLogCallback(sl::LogType type, const char* msg) {
     if (!msg) return;
     switch (type) {
@@ -93,12 +124,35 @@ bool StreamlineBridge::LoadAndInit(const std::wstring& gameRootDir) {
     const std::wstring pluginDirStr = pluginDir.wstring();
     const wchar_t* pluginPaths[] = { pluginDirStr.c_str() };
 
-    const sl::Feature requestedFeatures[] = {
+    std::vector<sl::Feature> requestedFeatures = {
         sl::kFeatureDLSS_G,
         sl::kFeatureReflex,
         sl::kFeaturePCL,
-        kFeatureIdLatewarp,
     };
+
+    // Guard against mixed Streamline plugin versions (e.g., sl.latewarp 2.12.0 inside 2.14.x SDK),
+    // which causes latewarpEntry::slOnPluginStartup to throw an ABI exception in slSetD3DDevice().
+    const std::filesystem::path latewarpPath = pluginDir / L"sl.latewarp.dll";
+    if (std::filesystem::exists(latewarpPath)) {
+        const FileVer slVer = ReadDllVersion(interposerPath);
+        const FileVer lwVer = ReadDllVersion(latewarpPath);
+        LOG_INFO("Detected Streamline versions: sl.interposer=%u.%u.%u (valid=%d), sl.latewarp=%u.%u.%u (valid=%d).",
+                 slVer.major, slVer.minor, slVer.build, slVer.valid ? 1 : 0,
+                 lwVer.major, lwVer.minor, lwVer.build, lwVer.valid ? 1 : 0);
+        if (slVer.valid && lwVer.valid && (slVer.major != lwVer.major || slVer.minor != lwVer.minor)) {
+            LOG_WARN(
+                "Skipping sl.latewarp.dll (v%u.%u.%u) because it does not match sl.interposer.dll (v%u.%u.%u)! "
+                "To enable Reflex 2 Frame Warp without crashing, place matching Streamline DLLs (e.g. all v%u.%u.x) in streamline\\.",
+                lwVer.major, lwVer.minor, lwVer.build,
+                slVer.major, slVer.minor, slVer.build,
+                lwVer.major, lwVer.minor);
+        } else {
+            LOG_INFO("sl.latewarp.dll version matches Streamline runtime - requesting Reflex 2 Frame Warp.");
+            requestedFeatures.push_back(kFeatureIdLatewarp);
+        }
+    } else {
+        LOG_INFO("sl.latewarp.dll not found in '%ls' - running with DLSS-G + Reflex 1.", pluginDirStr.c_str());
+    }
 
     sl::Preferences pref{};
     pref.showConsole = false;
@@ -110,8 +164,8 @@ bool StreamlineBridge::LoadAndInit(const std::wstring& gameRootDir) {
     pref.flags = static_cast<sl::PreferenceFlags>(
         static_cast<uint64_t>(sl::PreferenceFlags::eUseManualHooking) |
         static_cast<uint64_t>(sl::PreferenceFlags::eUseFrameBasedResourceTagging));
-    pref.featuresToLoad = requestedFeatures;
-    pref.numFeaturesToLoad = static_cast<uint32_t>(std::size(requestedFeatures));
+    pref.featuresToLoad = requestedFeatures.data();
+    pref.numFeaturesToLoad = static_cast<uint32_t>(requestedFeatures.size());
     pref.applicationId = 231313132; // Community RDR2 Streamline App ID
     pref.engine = sl::EngineType::eCustom;
     pref.engineVersion = "RAGE-RDR2";
@@ -196,10 +250,9 @@ bool StreamlineBridge::BindD3D12Device(ID3D12Device* device, IDXGIAdapter* adapt
         return false;
     }
 
-    const sl::Result devRes = fnSetD3DDevice_(device);
-    if (devRes != sl::Result::eOk) {
-        LOG_ERROR("slSetD3DDevice() failed with sl::Result=%d.", static_cast<int>(devRes));
-        return false;
+    // Already bound to this NVIDIA device (D3D12CreateDevice returns the same singleton per adapter)
+    if (boundDevice_ == device) {
+        return true;
     }
 
     LUID luid{};
@@ -207,13 +260,25 @@ bool StreamlineBridge::BindD3D12Device(ID3D12Device* device, IDXGIAdapter* adapt
     if (adapter) {
         DXGI_ADAPTER_DESC desc{};
         if (SUCCEEDED(adapter->GetDesc(&desc))) {
+            // Skip non-NVIDIA adapters (iGPU / Microsoft Basic Render Driver) during RDR2's startup probe
+            if (desc.VendorId != 0x10DE) {
+                LOG_INFO("Skipping non-NVIDIA D3D12 adapter: %ls (Vendor=0x%04X).", desc.Description, desc.VendorId);
+                return false;
+            }
             luid = desc.AdapterLuid;
             adapterInfo.deviceLUID = reinterpret_cast<uint8_t*>(&luid);
             adapterInfo.deviceLUIDSizeInBytes = sizeof(LUID);
-            LOG_INFO("Bound D3D12 device on GPU: %ls (Vendor=0x%04X, Device=0x%04X).",
+            LOG_INFO("Binding Streamline to NVIDIA D3D12 GPU: %ls (Vendor=0x%04X, Device=0x%04X).",
                      desc.Description, desc.VendorId, desc.DeviceId);
         }
     }
+
+    const sl::Result devRes = fnSetD3DDevice_(device);
+    if (devRes != sl::Result::eOk) {
+        LOG_ERROR("slSetD3DDevice() failed with sl::Result=%d.", static_cast<int>(devRes));
+        return false;
+    }
+    boundDevice_ = device;
 
     const auto checkFeature = [this, &adapterInfo](sl::Feature f, const char* label) -> bool {
         const sl::Result r = fnIsFeatureSupported_(f, adapterInfo);
@@ -395,12 +460,16 @@ void StreamlineBridge::PreparePresent(
         }
 
         if (!tags.empty()) {
+            // Pass nullptr for cmdBuffer: our ResourceCapturePool already copied and transitioned
+            // these resources to NON_PIXEL_SHADER_RESOURCE on RDR2's open command list during
+            // EvaluateFeature, so passing a closed command list during Present would be invalid in D3D12.
+            (void)cmdList;
             fnSetTagForFrame_(
                 *currentFrameToken_,
                 mainViewport_,
                 tags.data(),
                 static_cast<uint32_t>(tags.size()),
-                cmdList);
+                nullptr);
         }
     }
 
@@ -538,6 +607,7 @@ void StreamlineBridge::Shutdown() {
         fnShutdown_();
     }
     status_ = {};
+    boundDevice_ = nullptr;
     currentFrameToken_ = nullptr;
     if (interposerModule_) {
         FreeLibrary(interposerModule_);
