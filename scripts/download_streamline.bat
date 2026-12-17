@@ -26,8 +26,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
   "  Write-Host '[1/3] Querying latest NVIDIA-RTX/Streamline release...';" ^
   "  $headers = @{ 'User-Agent' = 'RDR2-DLSS-FG-Installer' };" ^
   "  $rel = Invoke-RestMethod -Uri 'https://api.github.com/repos/NVIDIA-RTX/Streamline/releases/latest' -Headers $headers;" ^
-  "  $asset = $rel.assets | Where-Object { $_.name -like '*.zip' } | Select-Object -First 1;" ^
-  "  if (-not $asset) { throw 'No .zip asset found in the latest NVIDIA-RTX/Streamline release.' };" ^
+  "  $asset = $rel.assets | Where-Object { $_.name -match '^streamline-sdk-v[0-9.]+\.zip$' } | Select-Object -First 1;" ^
+  "  if (-not $asset) { $asset = $rel.assets | Where-Object { $_.name -like '*.zip' -and $_.name -notmatch 'aarch64|arm64|linux|macos' } | Select-Object -First 1 };" ^
+  "  if (-not $asset) { throw 'No Windows x64 .zip asset found in the latest NVIDIA-RTX/Streamline release.' };" ^
   "  Write-Host ('[2/3] Downloading ' + $asset.name + ' (' + $rel.tag_name + ')...');" ^
   "  Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $zipPath -Headers $headers -UseBasicParsing;" ^
   "  Write-Host '[3/3] Extracting required Streamline DLLs to streamline\...';" ^
