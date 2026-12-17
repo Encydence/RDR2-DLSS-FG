@@ -50,6 +50,7 @@ foreach ($artifact in @("dxgi.dll", "RDR2_DLSS_FG.asi")) {
     }
 }
 Copy-Item -Force (Join-Path $RepoRoot "config\RDR2_DLSS_FG.ini") (Join-Path $DistDir "RDR2_DLSS_FG.ini")
+Copy-Item -Force (Join-Path $RepoRoot "scripts\download_streamline.bat") (Join-Path $DistDir "download_streamline.bat")
 
 Write-Host ""
 Write-Host "Build complete! Distributable files are ready in: $DistDir"

@@ -31,9 +31,11 @@ A native C++20 DirectX 12 mod for **Red Dead Redemption 2** that integrates **NV
 ## Installation
 
 ### Option A — Standalone `dxgi.dll` Proxy (Recommended)
-1. Download the compiled release artifact (`RDR2-DLSS-FG-win64.zip`) from GitHub Actions / Releases.
-2. Extract **`dxgi.dll`** and **`RDR2_DLSS_FG.ini`** into your Red Dead Redemption 2 root directory (next to `RDR2.exe`).
-3. Create a **`streamline\`** subfolder next to `RDR2.exe` and copy the NVIDIA Streamline `sl.*.dll` files into it:
+1. Download the compiled release artifact (`RDR2-DLSS-FG-win64.zip`) from GitHub Releases / Actions.
+2. Extract **`dxgi.dll`**, **`RDR2_DLSS_FG.ini`**, and **`download_streamline.bat`** into your Red Dead Redemption 2 root directory (next to `RDR2.exe`).
+3. Install the official NVIDIA Streamline runtime binaries into `<RDR2>\streamline\`:
+   - **Automatic (1-click):** double-click **`download_streamline.bat`** — it downloads the latest official release directly from [NVIDIA-RTX/Streamline Releases](https://github.com/NVIDIA-RTX/Streamline/releases) and extracts the required `sl.*.dll` files into `<RDR2>\streamline\`.
+   - **Manual:** create a `streamline\` subfolder next to `RDR2.exe` and copy `sl.interposer.dll`, `sl.common.dll`, `sl.dlss_g.dll`, `sl.reflex.dll`, and `sl.pcl.dll` from `bin/x64/` of the official Streamline release zip.
    ```text
    Red Dead Redemption 2\
    ├── RDR2.exe
@@ -50,7 +52,7 @@ A native C++20 DirectX 12 mod for **Red Dead Redemption 2** that integrates **NV
 
 ### Option B — `.asi` Plugin (If Another Mod Uses `dxgi.dll`, e.g., ReShade)
 1. Install *Ultimate ASI Loader* (`version.dll` or `dinput8.dll`).
-2. Copy **`RDR2_DLSS_FG.asi`** and **`RDR2_DLSS_FG.ini`** next to `RDR2.exe`, and place the Streamline DLLs in `<RDR2>\streamline\`.
+2. Copy **`RDR2_DLSS_FG.asi`**, **`RDR2_DLSS_FG.ini`**, and **`download_streamline.bat`** next to `RDR2.exe`, then run `download_streamline.bat` (or place the Streamline DLLs manually in `<RDR2>\streamline\`).
 
 ---
 
