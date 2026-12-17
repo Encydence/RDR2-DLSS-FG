@@ -66,6 +66,7 @@ jobs:
           Copy-Item -Force "build\$cfg\dxgi.dll" "dist\dxgi.dll"
           Copy-Item -Force "build\$cfg\RDR2_DLSS_FG.asi" "dist\RDR2_DLSS_FG.asi"
           Copy-Item -Force "config\RDR2_DLSS_FG.ini" "dist\RDR2_DLSS_FG.ini"
+          Copy-Item -Force "scripts\download_streamline.bat" "dist\download_streamline.bat"
           Copy-Item -Force "README.md" "dist\README.md"
           Get-ChildItem dist
 
