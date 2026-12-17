@@ -75,7 +75,7 @@ public:
 
     // Per-frame orchestration
     bool EnsureFrameToken(uint32_t frameIndex);
-    bool BeginNextFrame(uint32_t nextFrameIndex, bool gameFocused = true);
+    bool BeginNextFrame(uint32_t nextFrameIndex);
     void MarkSimulationStart();
     void MarkSimulationEnd();
     void MarkRenderSubmitStart();
@@ -89,8 +89,7 @@ public:
         uint32_t backbufferWidth,
         uint32_t backbufferHeight,
         DXGI_FORMAT backbufferFormat,
-        uint32_t backbufferCount,
-        bool gameFocused = true);
+        uint32_t backbufferCount);
 
     void MarkPresentStart();
     void MarkPresentEnd();
@@ -105,7 +104,7 @@ private:
 
     bool ResolveCoreExports();
     void ResolveFeatureExports();
-    void ApplyReflexOptions(const ModConfig& cfg, bool dlssgWillRun, bool gameFocused);
+    void ApplyReflexOptions(const ModConfig& cfg, bool dlssgWillRun);
     void ApplyDLSSGOptions(
         const ModConfig& cfg,
         const FrameResources& res,

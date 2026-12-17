@@ -25,13 +25,12 @@ struct ModConfig {
     uint32_t logLevel = 1; // 0=Debug, 1=Info, 2=Warn, 3=Error
     bool enableHotkeys = true;
     bool osdPinned = false;
-    uint32_t backgroundFpsCap = 30; // Cap background framerate when Alt-Tabbed (0 = uncapped)
 
     // DLSS Frame Generation (DLSS-G / Multi-Frame Generation)
     DLSSGModeSetting dlssgMode = DLSSGModeSetting::On;
     uint32_t numFramesToGenerate = 1; // 1 = 2x, 2 = 3x, 3 = 4x, ..., up to GPU max
     float dynamicTargetFps = 0.0f;    // 0 = monitor refresh rate (when mode == Dynamic)
-    bool enableHudlessCapture = false; // RDR2 DLSS Output is pre-tonemap FP16; disabled by default
+    bool enableHudlessCapture = true; // Tag DLSS Output as HUDLessColor only if format matches backbuffer
     bool enableUiRecomposition = false;
     bool disableDuringLoadingOrMenus = true;
 

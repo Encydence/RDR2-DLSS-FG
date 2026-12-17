@@ -277,7 +277,7 @@ bool StreamlineBridge::EnsureFrameToken(uint32_t frameIndex) {
     return true;
 }
 
-bool StreamlineBridge::BeginNextFrame(uint32_t nextFrameIndex, bool gameFocused) {
+bool StreamlineBridge::BeginNextFrame(uint32_t nextFrameIndex) {
     sl::FrameToken* token = nullptr;
     {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -290,7 +290,7 @@ bool StreamlineBridge::BeginNextFrame(uint32_t nextFrameIndex, bool gameFocused)
         currentFrameToken_ = token;
     }
 
-    if (gameFocused && fnReflexSleep_ && token) {
+    if (fnReflexSleep_ && token) {
         const ModConfig cfg = ConfigManager::Instance().GetSnapshot();
         if (cfg.reflexMode != ReflexModeSetting::Off || cfg.dlssgMode != DLSSGModeSetting::Off) {
             fnReflexSleep_(*token);
@@ -342,8 +342,7 @@ void StreamlineBridge::PreparePresent(
     uint32_t backbufferWidth,
     uint32_t backbufferHeight,
     DXGI_FORMAT backbufferFormat,
-    uint32_t backbufferCount,
-    bool gameFocused) {
+    uint32_t backbufferCount) {
     std::lock_guard<std::mutex> lock(mutex_);
     if (!status_.initialized || !currentFrameToken_) {
         return;
@@ -355,14 +354,14 @@ void StreamlineBridge::PreparePresent(
         logNextLatencySample_ = true;
     }
 
-    if (gameFocused && fnSetConstants_) {
+    if (fnSetConstants_) {
         const sl::Result constRes = fnSetConstants_(constants, *currentFrameToken_, mainViewport_);
         if (constRes != sl::Result::eOk) {
             LOG_DEBUG("slSetConstants returned %d.", static_cast<int>(constRes));
         }
     }
 
-    if (gameFocused && fnSetTagForFrame_ && resources.validThisFrame) {
+    if (fnSetTagForFrame_ && resources.validThisFrame) {
         std::vector<sl::Resource> ownedResources;
         std::vector<sl::ResourceTag> tags;
         ownedResources.reserve(3);
@@ -405,13 +404,9 @@ void StreamlineBridge::PreparePresent(
             tags.emplace_back(&ownedResources.back(), sl::kBufferTypeMotionVectors, sl::ResourceLifecycle::eValidUntilPresent, &ext);
         }
 
-        // RDR2's NGX DLSS Output is always pre-tonemap linear FP16 (R16G16B16A16_FLOAT),
-        // which differs in color space from both SDR (UNORM) and HDR (post-tonemap PQ/scRGB)
-        // swapchain backbuffers. Never tag pre-tonemap FP16 DLSS Output as HUDLessColor.
-        const bool hudlessSafe = (resources.hudlessFormat == backbufferFormat) &&
-                                 (resources.hudlessFormat != DXGI_FORMAT_R16G16B16A16_FLOAT);
+        const bool hudlessFormatMatches = (resources.hudlessFormat == backbufferFormat);
         static bool s_loggedHudlessSkip = false;
-        if (cfg.enableHudlessCapture && resources.hudlessColor && hudlessSafe) {
+        if (cfg.enableHudlessCapture && resources.hudlessColor && hudlessFormatMatches) {
             sl::Resource r{};
             r.type = sl::ResourceType::eTex2d;
             r.native = resources.hudlessColor;
@@ -424,11 +419,11 @@ void StreamlineBridge::PreparePresent(
             ownedResources.push_back(r);
             sl::Extent ext{0, 0, resources.hudlessWidth, resources.hudlessHeight};
             tags.emplace_back(&ownedResources.back(), sl::kBufferTypeHUDLessColor, sl::ResourceLifecycle::eValidUntilPresent, &ext);
-        } else if (cfg.enableHudlessCapture && resources.hudlessColor && !hudlessSafe && !s_loggedHudlessSkip) {
+        } else if (cfg.enableHudlessCapture && resources.hudlessColor && !hudlessFormatMatches && !s_loggedHudlessSkip) {
             s_loggedHudlessSkip = true;
             LOG_INFO(
-                "Skipping pre-tonemap HUDLessColor tag (DLSS Output fmt=%d, Backbuffer fmt=%d) "
-                "to prevent SDR/HDR HUD color-space mismatch artifacts.",
+                "Skipping pre-tonemap HUDLessColor tag (DLSS Output fmt=%d != Backbuffer fmt=%d) "
+                "to prevent crosshair/HUD color-space mismatch artifacts.",
                 static_cast<int>(resources.hudlessFormat),
                 static_cast<int>(backbufferFormat));
         }
@@ -444,22 +439,19 @@ void StreamlineBridge::PreparePresent(
         }
     }
 
-    const bool allowDlssg = gameFocused && (cfg.dlssgMode != DLSSGModeSetting::Off) && status_.dlssgSupported && resources.validThisFrame;
+    const bool allowDlssg = (cfg.dlssgMode != DLSSGModeSetting::Off) && status_.dlssgSupported && resources.validThisFrame;
 
-    ApplyReflexOptions(cfg, allowDlssg, gameFocused);
+    ApplyReflexOptions(cfg, allowDlssg);
     ApplyDLSSGOptions(cfg, resources, backbufferWidth, backbufferHeight, backbufferFormat, backbufferCount, allowDlssg);
 }
 
-void StreamlineBridge::ApplyReflexOptions(const ModConfig& cfg, bool dlssgWillRun, bool gameFocused) {
+void StreamlineBridge::ApplyReflexOptions(const ModConfig& cfg, bool dlssgWillRun) {
     if (!fnReflexSetOptions_) {
         return;
     }
 
     sl::ReflexOptions opts{};
-    if (!gameFocused) {
-        // Release Reflex Boost clock lock and queue priority while Alt-Tabbed out of the game
-        opts.mode = sl::ReflexMode::eOff;
-    } else if (dlssgWillRun) {
+    if (dlssgWillRun) {
         opts.mode = (cfg.reflexMode == ReflexModeSetting::LowLatency)
                         ? sl::ReflexMode::eLowLatency
                         : sl::ReflexMode::eLowLatencyWithBoost;
@@ -477,8 +469,8 @@ void StreamlineBridge::ApplyReflexOptions(const ModConfig& cfg, bool dlssgWillRu
         }
     }
 
-    opts.frameLimitUs = (gameFocused && cfg.reflexFpsCap > 0) ? (1000000u / cfg.reflexFpsCap) : 0u;
-    opts.useMarkersToOptimize = gameFocused;
+    opts.frameLimitUs = (cfg.reflexFpsCap > 0) ? (1000000u / cfg.reflexFpsCap) : 0u;
+    opts.useMarkersToOptimize = true;
     fnReflexSetOptions_(opts);
 }
 

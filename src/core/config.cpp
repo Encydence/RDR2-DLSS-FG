@@ -62,14 +62,13 @@ bool ConfigManager::Load(const std::wstring& iniPath) {
     cfg.logLevel = static_cast<uint32_t>(std::clamp(ReadInt(L"General", L"LogLevel", 1, iniPath_), 0, 3));
     cfg.enableHotkeys = ReadBool(L"General", L"EnableHotkeys", true, iniPath_);
     cfg.osdPinned = ReadBool(L"General", L"OsdPinned", false, iniPath_);
-    cfg.backgroundFpsCap = static_cast<uint32_t>(std::clamp(ReadInt(L"General", L"BackgroundFrameLimit", 30, iniPath_), 0, 240));
 
     cfg.dlssgMode = static_cast<DLSSGModeSetting>(
         std::clamp(ReadInt(L"DLSS_FrameGeneration", L"Mode", 1, iniPath_), 0, 3));
     cfg.numFramesToGenerate = static_cast<uint32_t>(
         std::clamp(ReadInt(L"DLSS_FrameGeneration", L"NumFramesToGenerate", 1, iniPath_), 1, 5));
     cfg.dynamicTargetFps = std::max(0.0f, ReadFloat(L"DLSS_FrameGeneration", L"DynamicTargetFPS", 0.0f, iniPath_));
-    cfg.enableHudlessCapture = ReadBool(L"DLSS_FrameGeneration", L"EnableHUDLessCapture", false, iniPath_);
+    cfg.enableHudlessCapture = ReadBool(L"DLSS_FrameGeneration", L"EnableHUDLessCapture", true, iniPath_);
     cfg.enableUiRecomposition = ReadBool(L"DLSS_FrameGeneration", L"EnableUIRecomposition", false, iniPath_);
     cfg.disableDuringLoadingOrMenus = ReadBool(L"DLSS_FrameGeneration", L"DisableDuringMenus", true, iniPath_);
 
@@ -94,13 +93,12 @@ bool ConfigManager::Load(const std::wstring& iniPath) {
     Logger::Instance().SetMinLevel(static_cast<LogLevel>(cfg.logLevel));
 
     LOG_INFO(
-        "Config loaded: DLSS-G=%s (%ux), Reflex=%s (fpsCap=%u), OsdPinned=%d, BgCap=%u",
+        "Config loaded: DLSS-G=%s (%ux), Reflex=%s (fpsCap=%u), OsdPinned=%d",
         ToString(cfg.dlssgMode),
         cfg.numFramesToGenerate + 1u,
         ToString(cfg.reflexMode),
         cfg.reflexFpsCap,
-        cfg.osdPinned ? 1 : 0,
-        cfg.backgroundFpsCap);
+        cfg.osdPinned ? 1 : 0);
 
     return true;
 }

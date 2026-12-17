@@ -325,26 +325,6 @@ HRESULT STDMETHODCALLTYPE DX12Hook::Hooked_CreateSwapChainForHwnd(
     return hr;
 }
 
-bool DX12Hook::IsGameWindowFocused() const {
-    const HWND gameWnd = gameHwnd_.load();
-    if (!gameWnd) {
-        return true;
-    }
-    if (IsIconic(gameWnd)) {
-        return false;
-    }
-    const HWND fg = GetForegroundWindow();
-    if (!fg) {
-        return false;
-    }
-    if (fg == gameWnd) {
-        return true;
-    }
-    DWORD fgPid = 0;
-    GetWindowThreadProcessId(fg, &fgPid);
-    return fgPid == GetCurrentProcessId();
-}
-
 void STDMETHODCALLTYPE DX12Hook::Hooked_ExecuteCommandLists(
     ID3D12CommandQueue* selfQueue,
     UINT numCommandLists,
@@ -370,20 +350,8 @@ void DX12Hook::PrePresentCommon(IDXGISwapChain* swapChain) {
     // Late-attach NGX hooks once RDR2 loads _nvngx.dll
     NGXInterceptor::Instance().TryAttachToLoadedNGX();
 
-    const bool focused = IsGameWindowFocused();
-    gameFocused_.store(focused, std::memory_order_relaxed);
-    const bool regainedFocus = focused && !wasGameFocused_;
-    if (regainedFocus) {
-        LOG_INFO("Game window regained focus - resuming DLSS-FG and Reflex.");
-    } else if (!focused && wasGameFocused_) {
-        LOG_INFO("Game window unfocused (Alt-Tab) - pausing DLSS-FG and Reflex.");
-    }
-    wasGameFocused_ = focused;
-
-    // Poll hotkeys only while the game window has focus
-    if (focused) {
-        HotkeyManager::Instance().Poll();
-    }
+    // Poll hotkeys (F8/F9/F10/F11/F12)
+    HotkeyManager::Instance().Poll();
 
     // Streamline sl.dlss_g requires IDXGISwapChain3::GetCurrentBackBufferIndex() to be called
     // once per frame on its proxy swapchain to keep frame tracking synchronized (fixes
@@ -411,22 +379,14 @@ void DX12Hook::PrePresentCommon(IDXGISwapChain* swapChain) {
     // so SimulationStart, RenderSubmit, Constants, Tags, and Present all share the exact same FrameToken.
     sl.EnsureFrameToken(frameCounter_.load());
 
-    FrameResources res{};
-    if (focused) {
-        res = NGXInterceptor::Instance().ConsumeLatestFrameResources();
-        if (regainedFocus) {
-            res.reset = true;
-        }
-    }
+    const FrameResources res = NGXInterceptor::Instance().ConsumeLatestFrameResources();
 
     sl::Constants constants{};
-    if (focused) {
-        CameraBridge::Instance().BuildFrameConstants(
-            res,
-            backbufferWidth_,
-            backbufferHeight_,
-            constants);
-    }
+    CameraBridge::Instance().BuildFrameConstants(
+        res,
+        backbufferWidth_,
+        backbufferHeight_,
+        constants);
 
     sl.PreparePresent(
         lastDirectCmdList_,
@@ -435,8 +395,7 @@ void DX12Hook::PrePresentCommon(IDXGISwapChain* swapChain) {
         backbufferWidth_,
         backbufferHeight_,
         backbufferFormat_,
-        backbufferCount_,
-        focused);
+        backbufferCount_);
 
     if (renderSubmitStartedThisFrame_.load(std::memory_order_acquire)) {
         sl.MarkRenderSubmitEnd();
@@ -448,6 +407,7 @@ void DX12Hook::PostPresentCommon() {
     auto& sl = StreamlineBridge::Instance();
     sl.MarkPresentEnd();
 
+    // Update smoothed native & post-FG FPS + average PC latency (~350ms sampling window)
     if (qpcFreq_ == 0) {
         LARGE_INTEGER freq{};
         QueryPerformanceFrequency(&freq);
@@ -455,37 +415,6 @@ void DX12Hook::PostPresentCommon() {
     }
     LARGE_INTEGER nowQpc{};
     QueryPerformanceCounter(&nowQpc);
-
-    const bool focused = gameFocused_.load(std::memory_order_relaxed);
-    if (!focused) {
-        // Gently cap background rendering framerate while Alt-Tabbed so Borderless Windowed
-        // rendering does not saturate the GPU and lag Windows desktop input.
-        const uint32_t bgCap = ConfigManager::Instance().GetSnapshot().backgroundFpsCap;
-        if (bgCap > 0 && qpcFreq_ > 0) {
-            const double targetSec = 1.0 / static_cast<double>(bgCap);
-            const double sinceLastSec = (lastPresentQpc_ > 0)
-                                            ? static_cast<double>(nowQpc.QuadPart - lastPresentQpc_) / static_cast<double>(qpcFreq_)
-                                            : 0.0;
-            const double remainMs = (targetSec - sinceLastSec) * 1000.0;
-            if (remainMs >= 1.0) {
-                Sleep(static_cast<DWORD>(std::min(remainMs, 50.0)));
-                QueryPerformanceCounter(&nowQpc);
-            }
-        }
-        lastPresentQpc_ = nowQpc.QuadPart;
-        fpsWindowStartQpc_ = nowQpc.QuadPart;
-        fpsWindowFrames_ = 0;
-        fpsWindowPresentedSum_ = 0.0;
-
-        const uint32_t nextFrameIdx = frameCounter_.fetch_add(1) + 1;
-        sl.BeginNextFrame(nextFrameIdx, false);
-        renderSubmitStartedThisFrame_.store(false, std::memory_order_release);
-        return;
-    }
-
-    lastPresentQpc_ = nowQpc.QuadPart;
-
-    // Update smoothed native & post-FG FPS + average PC latency (~350ms sampling window)
     if (fpsWindowStartQpc_ == 0) {
         fpsWindowStartQpc_ = nowQpc.QuadPart;
     }
@@ -508,7 +437,7 @@ void DX12Hook::PostPresentCommon() {
 
     // Advance to the next frame token, run Reflex Sleep at start of frame N+1, then mark SimulationStart
     const uint32_t nextFrameIdx = frameCounter_.fetch_add(1) + 1;
-    sl.BeginNextFrame(nextFrameIdx, true);
+    sl.BeginNextFrame(nextFrameIdx);
     renderSubmitStartedThisFrame_.store(false, std::memory_order_release);
     sl.MarkSimulationStart();
 }
