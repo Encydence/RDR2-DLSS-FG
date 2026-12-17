@@ -75,7 +75,7 @@ public:
 
     // Per-frame orchestration
     bool EnsureFrameToken(uint32_t frameIndex);
-    bool BeginNextFrame(uint32_t nextFrameIndex);
+    bool BeginNextFrame(uint32_t nextFrameIndex, bool gameFocused = true);
     void MarkSimulationStart();
     void MarkSimulationEnd();
     void MarkRenderSubmitStart();
@@ -89,7 +89,8 @@ public:
         uint32_t backbufferWidth,
         uint32_t backbufferHeight,
         DXGI_FORMAT backbufferFormat,
-        uint32_t backbufferCount);
+        uint32_t backbufferCount,
+        bool gameFocused = true);
 
     void MarkPresentStart();
     void MarkPresentEnd();
@@ -104,7 +105,7 @@ private:
 
     bool ResolveCoreExports();
     void ResolveFeatureExports();
-    void ApplyReflexOptions(const ModConfig& cfg, bool dlssgWillRun);
+    void ApplyReflexOptions(const ModConfig& cfg, bool dlssgWillRun, bool gameFocused);
     void ApplyDLSSGOptions(
         const ModConfig& cfg,
         const FrameResources& res,
@@ -140,6 +141,8 @@ private:
     StreamlineRuntimeStatus status_{};
     sl::FrameToken* currentFrameToken_ = nullptr;
     sl::ViewportHandle mainViewport_{0};
+    bool logNextLatencySample_ = true;
+    ReflexModeSetting lastLoggedReflexMode_ = ReflexModeSetting::LowLatencyWithBoost;
 
     // Core pointers
     PFun_slInit fnInit_ = nullptr;

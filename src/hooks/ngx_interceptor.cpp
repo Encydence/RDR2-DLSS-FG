@@ -1,4 +1,5 @@
 #include "hooks/ngx_interceptor.h"
+#include "hooks/dx12_hook.h"
 #include "core/config.h"
 #include "core/logger.h"
 
@@ -156,6 +157,11 @@ void NGXInterceptor::OnEvaluateFeaturePost(
         return;
     }
 
+    // Skip GPU texture capture copies while Alt-Tabbed out of the game
+    if (!DX12Hook::Instance().IsGameFocusedCached()) {
+        return;
+    }
+
     ID3D12Resource* depthRes = nullptr;
     ID3D12Resource* mvecRes = nullptr;
     ID3D12Resource* outputRes = nullptr;
@@ -187,7 +193,8 @@ void NGXInterceptor::OnEvaluateFeaturePost(
         device.Get(), cmdList, mvecRes, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, ResourceCapturePool::kSlotMotionVector);
 
     ResourceCapturePool::CapturedTexture hudlessCopy{};
-    if (cfg.enableHudlessCapture && outputRes) {
+    if (cfg.enableHudlessCapture && outputRes &&
+        outputRes->GetDesc().Format != DXGI_FORMAT_R16G16B16A16_FLOAT) {
         hudlessCopy = capturePool_.CopyTextureOnCommandList(
             device.Get(), cmdList, outputRes, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, ResourceCapturePool::kSlotHudlessColor);
     }

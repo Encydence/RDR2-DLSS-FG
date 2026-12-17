@@ -21,6 +21,8 @@ public:
 
     HWND GetGameWindow() const { return gameHwnd_.load(); }
     ID3D12Device* GetDevice() const { return device_; }
+    bool IsGameWindowFocused() const;
+    bool IsGameFocusedCached() const { return gameFocused_.load(std::memory_order_relaxed); }
 
 private:
     DX12Hook() = default;
@@ -103,7 +105,9 @@ private:
     std::atomic<bool> queueHooked_{false};
     std::atomic<HWND> gameHwnd_{nullptr};
     std::atomic<uint32_t> frameCounter_{0};
-    std::atomic<bool> simEndedThisFrame_{false};
+    std::atomic<bool> renderSubmitStartedThisFrame_{false};
+    std::atomic<bool> gameFocused_{true};
+    bool wasGameFocused_ = true;
 
     ID3D12Device* device_ = nullptr;
     ID3D12CommandQueue* directQueue_ = nullptr;
@@ -116,6 +120,7 @@ private:
 
     // Native & post-FG FPS sampling window (Present thread)
     int64_t qpcFreq_ = 0;
+    int64_t lastPresentQpc_ = 0;
     int64_t fpsWindowStartQpc_ = 0;
     uint32_t fpsWindowFrames_ = 0;
     double fpsWindowPresentedSum_ = 0.0;

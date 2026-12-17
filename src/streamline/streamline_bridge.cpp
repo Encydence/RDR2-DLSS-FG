@@ -277,7 +277,7 @@ bool StreamlineBridge::EnsureFrameToken(uint32_t frameIndex) {
     return true;
 }
 
-bool StreamlineBridge::BeginNextFrame(uint32_t nextFrameIndex) {
+bool StreamlineBridge::BeginNextFrame(uint32_t nextFrameIndex, bool gameFocused) {
     sl::FrameToken* token = nullptr;
     {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -290,7 +290,7 @@ bool StreamlineBridge::BeginNextFrame(uint32_t nextFrameIndex) {
         currentFrameToken_ = token;
     }
 
-    if (fnReflexSleep_ && token) {
+    if (gameFocused && fnReflexSleep_ && token) {
         const ModConfig cfg = ConfigManager::Instance().GetSnapshot();
         if (cfg.reflexMode != ReflexModeSetting::Off || cfg.dlssgMode != DLSSGModeSetting::Off) {
             fnReflexSleep_(*token);
@@ -342,22 +342,27 @@ void StreamlineBridge::PreparePresent(
     uint32_t backbufferWidth,
     uint32_t backbufferHeight,
     DXGI_FORMAT backbufferFormat,
-    uint32_t backbufferCount) {
+    uint32_t backbufferCount,
+    bool gameFocused) {
     std::lock_guard<std::mutex> lock(mutex_);
     if (!status_.initialized || !currentFrameToken_) {
         return;
     }
 
     const ModConfig cfg = ConfigManager::Instance().GetSnapshot();
+    if (cfg.reflexMode != lastLoggedReflexMode_) {
+        lastLoggedReflexMode_ = cfg.reflexMode;
+        logNextLatencySample_ = true;
+    }
 
-    if (fnSetConstants_) {
+    if (gameFocused && fnSetConstants_) {
         const sl::Result constRes = fnSetConstants_(constants, *currentFrameToken_, mainViewport_);
         if (constRes != sl::Result::eOk) {
             LOG_DEBUG("slSetConstants returned %d.", static_cast<int>(constRes));
         }
     }
 
-    if (fnSetTagForFrame_ && resources.validThisFrame) {
+    if (gameFocused && fnSetTagForFrame_ && resources.validThisFrame) {
         std::vector<sl::Resource> ownedResources;
         std::vector<sl::ResourceTag> tags;
         ownedResources.reserve(3);
@@ -400,9 +405,13 @@ void StreamlineBridge::PreparePresent(
             tags.emplace_back(&ownedResources.back(), sl::kBufferTypeMotionVectors, sl::ResourceLifecycle::eValidUntilPresent, &ext);
         }
 
-        const bool hudlessFormatMatches = (resources.hudlessFormat == backbufferFormat);
+        // RDR2's NGX DLSS Output is always pre-tonemap linear FP16 (R16G16B16A16_FLOAT),
+        // which differs in color space from both SDR (UNORM) and HDR (post-tonemap PQ/scRGB)
+        // swapchain backbuffers. Never tag pre-tonemap FP16 DLSS Output as HUDLessColor.
+        const bool hudlessSafe = (resources.hudlessFormat == backbufferFormat) &&
+                                 (resources.hudlessFormat != DXGI_FORMAT_R16G16B16A16_FLOAT);
         static bool s_loggedHudlessSkip = false;
-        if (cfg.enableHudlessCapture && resources.hudlessColor && hudlessFormatMatches) {
+        if (cfg.enableHudlessCapture && resources.hudlessColor && hudlessSafe) {
             sl::Resource r{};
             r.type = sl::ResourceType::eTex2d;
             r.native = resources.hudlessColor;
@@ -415,11 +424,11 @@ void StreamlineBridge::PreparePresent(
             ownedResources.push_back(r);
             sl::Extent ext{0, 0, resources.hudlessWidth, resources.hudlessHeight};
             tags.emplace_back(&ownedResources.back(), sl::kBufferTypeHUDLessColor, sl::ResourceLifecycle::eValidUntilPresent, &ext);
-        } else if (cfg.enableHudlessCapture && resources.hudlessColor && !hudlessFormatMatches && !s_loggedHudlessSkip) {
+        } else if (cfg.enableHudlessCapture && resources.hudlessColor && !hudlessSafe && !s_loggedHudlessSkip) {
             s_loggedHudlessSkip = true;
             LOG_INFO(
-                "Skipping pre-tonemap HUDLessColor tag (DLSS Output fmt=%d != Backbuffer fmt=%d) "
-                "to prevent crosshair/HUD color-space mismatch artifacts.",
+                "Skipping pre-tonemap HUDLessColor tag (DLSS Output fmt=%d, Backbuffer fmt=%d) "
+                "to prevent SDR/HDR HUD color-space mismatch artifacts.",
                 static_cast<int>(resources.hudlessFormat),
                 static_cast<int>(backbufferFormat));
         }
@@ -435,19 +444,22 @@ void StreamlineBridge::PreparePresent(
         }
     }
 
-    const bool allowDlssg = (cfg.dlssgMode != DLSSGModeSetting::Off) && status_.dlssgSupported && resources.validThisFrame;
+    const bool allowDlssg = gameFocused && (cfg.dlssgMode != DLSSGModeSetting::Off) && status_.dlssgSupported && resources.validThisFrame;
 
-    ApplyReflexOptions(cfg, allowDlssg);
+    ApplyReflexOptions(cfg, allowDlssg, gameFocused);
     ApplyDLSSGOptions(cfg, resources, backbufferWidth, backbufferHeight, backbufferFormat, backbufferCount, allowDlssg);
 }
 
-void StreamlineBridge::ApplyReflexOptions(const ModConfig& cfg, bool dlssgWillRun) {
+void StreamlineBridge::ApplyReflexOptions(const ModConfig& cfg, bool dlssgWillRun, bool gameFocused) {
     if (!fnReflexSetOptions_) {
         return;
     }
 
     sl::ReflexOptions opts{};
-    if (dlssgWillRun) {
+    if (!gameFocused) {
+        // Release Reflex Boost clock lock and queue priority while Alt-Tabbed out of the game
+        opts.mode = sl::ReflexMode::eOff;
+    } else if (dlssgWillRun) {
         opts.mode = (cfg.reflexMode == ReflexModeSetting::LowLatency)
                         ? sl::ReflexMode::eLowLatency
                         : sl::ReflexMode::eLowLatencyWithBoost;
@@ -465,8 +477,8 @@ void StreamlineBridge::ApplyReflexOptions(const ModConfig& cfg, bool dlssgWillRu
         }
     }
 
-    opts.frameLimitUs = (cfg.reflexFpsCap > 0) ? (1000000u / cfg.reflexFpsCap) : 0u;
-    opts.useMarkersToOptimize = true;
+    opts.frameLimitUs = (gameFocused && cfg.reflexFpsCap > 0) ? (1000000u / cfg.reflexFpsCap) : 0u;
+    opts.useMarkersToOptimize = gameFocused;
     fnReflexSetOptions_(opts);
 }
 
@@ -542,26 +554,84 @@ float StreamlineBridge::QueryAveragePcLatencyMs() {
         return -1.0f;
     }
 
-    double sumUs = 0.0;
+    double sumTotalUs = 0.0;
+    double sumSimToGpuUs = 0.0;
+    double sumGpuActiveUs = 0.0;
+    double sumOsQueueUs = 0.0;
+    double sumPresDurUs = 0.0;
     uint32_t validCount = 0;
+
     for (const auto& r : state.frameReport) {
-        const uint64_t startUs = (r.simStartTime > 0)
-                                     ? r.simStartTime
-                                     : ((r.renderSubmitStartTime > 0) ? r.renderSubmitStartTime : r.presentStartTime);
-        if (startUs > 0 && r.gpuRenderEndTime > startUs) {
-            const uint64_t totalUs = r.gpuRenderEndTime - startUs;
-            // Ignore loading-screen or Alt-Tab stalls (> 2 s)
-            if (totalUs < 2000000ULL) {
-                sumUs += static_cast<double>(totalUs);
-                ++validCount;
-            }
+        const uint64_t finishUs = std::max(r.gpuRenderEndTime, r.presentEndTime);
+        if (finishUs == 0) {
+            continue;
         }
+
+        uint64_t startUs = 0;
+        auto considerStart = [&](uint64_t ts) {
+            if (ts > 0 && ts < finishUs) {
+                if (startUs == 0 || ts < startUs) {
+                    startUs = ts;
+                }
+            }
+        };
+
+        considerStart(r.simStartTime);
+        considerStart(r.renderSubmitStartTime);
+        considerStart(r.driverStartTime);
+        considerStart(r.osRenderQueueStartTime);
+        considerStart(r.gpuRenderStartTime);
+
+        if (startUs == 0) {
+            continue;
+        }
+
+        uint64_t totalUs = finishUs - startUs;
+        if (r.gpuActiveRenderTimeUs > 0 && totalUs < static_cast<uint64_t>(r.gpuActiveRenderTimeUs)) {
+            totalUs = static_cast<uint64_t>(r.gpuActiveRenderTimeUs);
+        }
+
+        // Ignore loading-screen or Alt-Tab stalls (> 2 s)
+        if (totalUs >= 2000000ULL) {
+            continue;
+        }
+
+        sumTotalUs += static_cast<double>(totalUs);
+        if (r.simStartTime > 0 && r.gpuRenderEndTime > r.simStartTime) {
+            sumSimToGpuUs += static_cast<double>(r.gpuRenderEndTime - r.simStartTime);
+        }
+        sumGpuActiveUs += static_cast<double>(r.gpuActiveRenderTimeUs);
+        if (r.osRenderQueueStartTime > 0 && r.osRenderQueueEndTime > r.osRenderQueueStartTime) {
+            sumOsQueueUs += static_cast<double>(r.osRenderQueueEndTime - r.osRenderQueueStartTime);
+        }
+        if (r.presentStartTime > 0 && r.presentEndTime > r.presentStartTime) {
+            sumPresDurUs += static_cast<double>(r.presentEndTime - r.presentStartTime);
+        }
+        ++validCount;
     }
 
     if (validCount == 0) {
         return -1.0f;
     }
-    return static_cast<float>((sumUs / static_cast<double>(validCount)) / 1000.0);
+
+    const double inv = 1.0 / (static_cast<double>(validCount) * 1000.0);
+    const float avgTotalMs = static_cast<float>(sumTotalUs * inv);
+
+    if (logNextLatencySample_ && validCount >= 16) {
+        logNextLatencySample_ = false;
+        LOG_INFO(
+            "Reflex latency breakdown (%u frames): avgPC=%.2fms, sim->gpuEnd=%.2fms, "
+            "gpuActive=%.2fms, osQueue=%.2fms, presentBlock=%.2fms (FG=%d).",
+            validCount,
+            avgTotalMs,
+            static_cast<float>(sumSimToGpuUs * inv),
+            static_cast<float>(sumGpuActiveUs * inv),
+            static_cast<float>(sumOsQueueUs * inv),
+            static_cast<float>(sumPresDurUs * inv),
+            status_.dlssgCurrentlyActive ? 1 : 0);
+    }
+
+    return avgTotalMs;
 }
 
 void StreamlineBridge::Shutdown() {
