@@ -352,12 +352,16 @@ void OsdOverlay::RenderMonochromeCard(HWND hwnd, int x, int y, int width, int he
         Gdiplus::RectF rcLbl2(leftX, row2Y - ScaleF(11.0f, s), ScaleF(175.0f, s), ScaleF(22.0f, s));
         g.DrawString(L"NVIDIA Reflex", -1, &fontLabel, rcLbl2, &fmtLeft, &labelBrush);
 
-        switch (cfg.reflexMode) {
-            case ReflexModeSetting::Off: {
-                std::wstring txt = slStatus.dlssgCurrentlyActive ? L"Auto (FG)" : L"OFF";
-                DrawMonochromeBadge(g, fontBadge, txt, rightX, row2Y, s, slStatus.dlssgCurrentlyActive);
+        const bool fgEnabled = (cfg.dlssgMode != DLSSGModeSetting::Off) && slStatus.dlssgSupported;
+        const ReflexModeSetting effectiveReflex =
+            (fgEnabled && cfg.reflexMode == ReflexModeSetting::Off)
+                ? ReflexModeSetting::LowLatency
+                : cfg.reflexMode;
+
+        switch (effectiveReflex) {
+            case ReflexModeSetting::Off:
+                DrawMonochromeBadge(g, fontBadge, L"OFF", rightX, row2Y, s, false);
                 break;
-            }
             case ReflexModeSetting::LowLatency:
                 DrawMonochromeBadge(g, fontBadge, L"ON", rightX, row2Y, s, true);
                 break;

@@ -39,6 +39,10 @@ void HotkeyManager::Poll() {
         cfg.dlssgMode = (cfg.dlssgMode == DLSSGModeSetting::Off)
                             ? DLSSGModeSetting::On
                             : DLSSGModeSetting::Off;
+        // Reflex cannot be Off while Frame Generation is enabled; promote Off -> On automatically
+        if (cfg.dlssgMode != DLSSGModeSetting::Off && cfg.reflexMode == ReflexModeSetting::Off) {
+            cfg.reflexMode = ReflexModeSetting::LowLatency;
+        }
         ConfigManager::Instance().Update(cfg, true);
         LOG_INFO("[Hotkey] DLSS Frame Generation -> %s (saved)", ToString(cfg.dlssgMode));
 
@@ -46,7 +50,12 @@ void HotkeyManager::Poll() {
         if (cfg.dlssgMode == DLSSGModeSetting::Off) {
             std::snprintf(msg, sizeof(msg), "Frame Gen: OFF");
         } else {
-            std::snprintf(msg, sizeof(msg), "Frame Gen: ON (%ux)", cfg.numFramesToGenerate + 1u);
+            const uint32_t mult = cfg.numFramesToGenerate + 1u;
+            if (mult <= 2u) {
+                std::snprintf(msg, sizeof(msg), "Frame Gen: ON (%ux)", mult);
+            } else {
+                std::snprintf(msg, sizeof(msg), "Multi-Frame Gen: ON (%ux)", mult);
+            }
         }
         OsdOverlay::Instance().ShowNotification(msg);
     }
@@ -56,23 +65,41 @@ void HotkeyManager::Poll() {
         const uint32_t maxGen = status.maxGeneratedFrames > 0 ? status.maxGeneratedFrames : 1u;
         cfg.numFramesToGenerate = (cfg.numFramesToGenerate % maxGen) + 1u;
         ConfigManager::Instance().Update(cfg, true);
+        const uint32_t mult = cfg.numFramesToGenerate + 1u;
         LOG_INFO("[Hotkey] DLSS-G Multiplier -> %ux (numFramesToGenerate=%u, max=%u, saved)",
-                 cfg.numFramesToGenerate + 1u, cfg.numFramesToGenerate, maxGen);
+                 mult, cfg.numFramesToGenerate, maxGen);
 
         char msg[96]{};
-        std::snprintf(msg, sizeof(msg), "Multi-Frame Gen: %ux", cfg.numFramesToGenerate + 1u);
+        if (mult <= 2u) {
+            std::snprintf(msg, sizeof(msg), "Frame Gen: %ux", mult);
+        } else {
+            std::snprintf(msg, sizeof(msg), "Multi-Frame Gen: %ux", mult);
+        }
         OsdOverlay::Instance().ShowNotification(msg);
     }
 
     if (WasJustPressed(cfg.vkCycleReflexMode, prevCycleReflex_)) {
-        const uint32_t next = (static_cast<uint32_t>(cfg.reflexMode) + 1u) % 3u;
-        cfg.reflexMode = static_cast<ReflexModeSetting>(next);
+        const bool fgEnabled = (cfg.dlssgMode != DLSSGModeSetting::Off);
+        if (fgEnabled) {
+            // While Frame Generation is enabled, cycle strictly between ON and ON + Boost
+            cfg.reflexMode = (cfg.reflexMode == ReflexModeSetting::LowLatency)
+                                 ? ReflexModeSetting::LowLatencyWithBoost
+                                 : ReflexModeSetting::LowLatency;
+        } else {
+            // While Frame Generation is OFF, cycle OFF -> ON -> ON + Boost
+            const uint32_t next = (static_cast<uint32_t>(cfg.reflexMode) + 1u) % 3u;
+            cfg.reflexMode = static_cast<ReflexModeSetting>(next);
+        }
         ConfigManager::Instance().Update(cfg, true);
         LOG_INFO("[Hotkey] Reflex Mode -> %s (saved)", ToString(cfg.reflexMode));
 
-        char msg[128]{};
-        std::snprintf(msg, sizeof(msg), "%s", ToString(cfg.reflexMode));
-        OsdOverlay::Instance().ShowNotification(msg);
+        const char* toast = "Reflex: OFF";
+        if (cfg.reflexMode == ReflexModeSetting::LowLatency) {
+            toast = "Reflex: ON";
+        } else if (cfg.reflexMode == ReflexModeSetting::LowLatencyWithBoost) {
+            toast = "Reflex: ON + Boost";
+        }
+        OsdOverlay::Instance().ShowNotification(toast);
     }
 
     if (WasJustPressed(cfg.vkReloadConfig, prevReload_)) {

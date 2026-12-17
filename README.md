@@ -63,7 +63,7 @@ All hotkey changes are persisted automatically to `RDR2_DLSS_FG.ini`.
 | `F8` | Pin / auto-hide the OSD |
 | `F9` | Toggle DLSS Frame Generation (`ON` / `OFF`) |
 | `F10` | Cycle Frame Generation multiplier (`2×` → `3×` → `4×` → up to GPU max) |
-| `F11` | Cycle Reflex mode (`Off` → `On` → `On + Boost`) |
+| `F11` | Cycle Reflex mode (`On` ↔ `On + Boost` with FG on; `Off` → `On` → `On + Boost` with FG off) |
 | `F12` | Reload `RDR2_DLSS_FG.ini` live without restarting the game |
 
 ---

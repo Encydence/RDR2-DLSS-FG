@@ -75,6 +75,9 @@ bool ConfigManager::Load(const std::wstring& iniPath) {
     // Support both [Reflex] and legacy [Reflex2] INI section names gracefully
     const int reflexModeRaw = ReadInt(L"Reflex", L"Mode", ReadInt(L"Reflex2", L"Mode", 2, iniPath_), iniPath_);
     cfg.reflexMode = static_cast<ReflexModeSetting>(std::clamp(reflexModeRaw, 0, 2));
+    if (cfg.dlssgMode != DLSSGModeSetting::Off && cfg.reflexMode == ReflexModeSetting::Off) {
+        cfg.reflexMode = ReflexModeSetting::LowLatency;
+    }
     cfg.reflexFpsCap = static_cast<uint32_t>(std::max(
         0, ReadInt(L"Reflex", L"FrameRateLimit", ReadInt(L"Reflex2", L"FrameRateLimit", 0, iniPath_), iniPath_)));
 

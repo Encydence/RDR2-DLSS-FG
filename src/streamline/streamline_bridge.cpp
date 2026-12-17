@@ -452,9 +452,9 @@ void StreamlineBridge::ApplyReflexOptions(const ModConfig& cfg, bool dlssgWillRu
 
     sl::ReflexOptions opts{};
     if (dlssgWillRun) {
-        opts.mode = (cfg.reflexMode == ReflexModeSetting::LowLatency)
-                        ? sl::ReflexMode::eLowLatency
-                        : sl::ReflexMode::eLowLatencyWithBoost;
+        opts.mode = (cfg.reflexMode == ReflexModeSetting::LowLatencyWithBoost)
+                        ? sl::ReflexMode::eLowLatencyWithBoost
+                        : sl::ReflexMode::eLowLatency;
     } else {
         switch (cfg.reflexMode) {
             case ReflexModeSetting::Off:
