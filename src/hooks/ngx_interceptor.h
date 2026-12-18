@@ -7,8 +7,8 @@
 #include <d3d12.h>
 #include <atomic>
 #include <cstdint>
-#include <deque>
 #include <mutex>
+#include <vector>
 
 struct ID3D11Resource;
 
@@ -27,7 +27,11 @@ public:
     // Try attaching hooks if _nvngx.dll was loaded after startup
     void TryAttachToLoadedNGX();
 
-    // Retrieve the latest captured frame resources (and clear validThisFrame after consumption)
+    // Called from ID3D12CommandQueue::ExecuteCommandLists to promote the exact
+    // command-list's captured Depth/MVec resources in strict GPU submission order.
+    void OnCommandListsExecuted(UINT numCommandLists, ID3D12CommandList* const* ppCommandLists);
+
+    // Retrieve the exact submitted frame resources for the upcoming Present()
     FrameResources ConsumeLatestFrameResources();
     void ResetCapturePool();
 
@@ -119,10 +123,26 @@ private:
     bool featureMvLowRes_ = true;
     bool featureMvJittered_ = false;
 
+    struct PendingCmdFrame {
+        ID3D12CommandList* cmdList = nullptr;
+        FrameResources frame{};
+        uint64_t captureSeq = 0;
+    };
+
     ResourceCapturePool capturePool_;
-    std::deque<FrameResources> frameQueue_;
+    std::vector<PendingCmdFrame> pendingByCmdList_;
+    FrameResources submittedFrame_{};
+    bool hasNewSubmittedFrame_ = false;
+    FrameResources latestRecordedFrame_{};
+    bool hasLatestRecordedFallback_ = false;
     FrameResources lastValidFrame_{};
     uint32_t consecutiveEmptyPresents_ = 0;
+    uint64_t captureSeq_ = 0;
+    uint64_t matchedExecCount_ = 0;
+    uint64_t directMatchedPresents_ = 0;
+    uint64_t emptyPresentCount_ = 0;
+    uint64_t droppedPendingCount_ = 0;
+    bool loggedSyncSummary_ = false;
 };
 
 } // namespace rdr2mod

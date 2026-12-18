@@ -333,6 +333,9 @@ void STDMETHODCALLTYPE DX12Hook::Hooked_ExecuteCommandLists(
     const bool isDirect = (selfQueue == self.directQueue_);
     // Ignore Streamline's internal command lists submitted while inside Present() so they
     // never overwrite our per-frame PCL RenderSubmit markers or GPU completion timestamps.
+    if (!g_inPresent && numCommandLists > 0 && ppCommandLists) {
+        NGXInterceptor::Instance().OnCommandListsExecuted(numCommandLists, ppCommandLists);
+    }
     if (isDirect && !g_inPresent) {
         if (!self.renderSubmitStartedThisFrame_.exchange(true, std::memory_order_acq_rel)) {
             StreamlineBridge::Instance().MarkSimulationEnd();

@@ -15,9 +15,10 @@ void ResourceCapturePool::Reset() {
     }
 }
 
-void ResourceCapturePool::AdvanceFrame() {
+size_t ResourceCapturePool::AcquireNextRingSlot() {
     std::lock_guard<std::mutex> lock(mutex_);
     ringIndex_ = (ringIndex_ + 1) % kRingCount;
+    return ringIndex_;
 }
 
 DXGI_FORMAT ResourceCapturePool::MakeCopyCompatibleFormat(DXGI_FORMAT fmt) {
@@ -90,9 +91,10 @@ ResourceCapturePool::CapturedTexture ResourceCapturePool::CopyTextureOnCommandLi
     ID3D12GraphicsCommandList* cmdList,
     ID3D12Resource* source,
     D3D12_RESOURCE_STATES assumedSourceState,
+    size_t ringSlot,
     size_t slotIndex) {
     CapturedTexture result{};
-    if (!device || !cmdList || !source || slotIndex >= kSlotCount) {
+    if (!device || !cmdList || !source || ringSlot >= kRingCount || slotIndex >= kSlotCount) {
         return result;
     }
 
@@ -102,7 +104,7 @@ ResourceCapturePool::CapturedTexture ResourceCapturePool::CopyTextureOnCommandLi
     }
 
     std::lock_guard<std::mutex> lock(mutex_);
-    Slot& slot = rings_[ringIndex_][slotIndex];
+    Slot& slot = rings_[ringSlot][slotIndex];
     if (!EnsureSlotAllocated(device, slot, srcDesc)) {
         return result;
     }

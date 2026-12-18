@@ -22,7 +22,11 @@ void NGXInterceptor::Install() {
 void NGXInterceptor::Shutdown() {
     std::lock_guard<std::mutex> lock(mutex_);
     capturePool_.Reset();
-    frameQueue_.clear();
+    pendingByCmdList_.clear();
+    submittedFrame_ = {};
+    hasNewSubmittedFrame_ = false;
+    latestRecordedFrame_ = {};
+    hasLatestRecordedFallback_ = false;
     lastValidFrame_ = {};
     consecutiveEmptyPresents_ = 0;
     dlssHandle_ = nullptr;
@@ -33,7 +37,11 @@ void NGXInterceptor::Shutdown() {
 void NGXInterceptor::ResetCapturePool() {
     std::lock_guard<std::mutex> lock(mutex_);
     capturePool_.Reset();
-    frameQueue_.clear();
+    pendingByCmdList_.clear();
+    submittedFrame_ = {};
+    hasNewSubmittedFrame_ = false;
+    latestRecordedFrame_ = {};
+    hasLatestRecordedFallback_ = false;
     lastValidFrame_ = {};
     consecutiveEmptyPresents_ = 0;
 }
@@ -175,21 +183,22 @@ void NGXInterceptor::OnEvaluateFeaturePost(
 
     const ModConfig cfg = ConfigManager::Instance().GetSnapshot();
 
-    // Advance 6-frame ring slot so this frame's GPU copies cannot overwrite previous in-flight frames
-    capturePool_.AdvanceFrame();
+    // Acquire a dedicated slot in the 16-frame ring buffer so concurrent worker threads
+    // and in-flight 2x-6x MFG frames can never overwrite each other's Depth / MVec copies.
+    const size_t ringSlot = capturePool_.AcquireNextRingSlot();
 
     // Right after NGX DLSS EvaluateFeature, Depth & MotionVectors are in
     // NON_PIXEL_SHADER_RESOURCE, and Output (upscaled HUD-less color) is in UNORDERED_ACCESS.
     const auto depthCopy = capturePool_.CopyTextureOnCommandList(
-        device.Get(), cmdList, depthRes, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, ResourceCapturePool::kSlotDepth);
+        device.Get(), cmdList, depthRes, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, ringSlot, ResourceCapturePool::kSlotDepth);
 
     const auto mvecCopy = capturePool_.CopyTextureOnCommandList(
-        device.Get(), cmdList, mvecRes, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, ResourceCapturePool::kSlotMotionVector);
+        device.Get(), cmdList, mvecRes, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, ringSlot, ResourceCapturePool::kSlotMotionVector);
 
     ResourceCapturePool::CapturedTexture hudlessCopy{};
     if (cfg.enableHudlessCapture && outputRes) {
         hudlessCopy = capturePool_.CopyTextureOnCommandList(
-            device.Get(), cmdList, outputRes, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, ResourceCapturePool::kSlotHudlessColor);
+            device.Get(), cmdList, outputRes, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, ringSlot, ResourceCapturePool::kSlotHudlessColor);
     }
 
     FrameResources frame{};
@@ -276,31 +285,111 @@ void NGXInterceptor::OnEvaluateFeaturePost(
 
     if (frame.validThisFrame) {
         std::lock_guard<std::mutex> lock(mutex_);
-        // Keep FIFO bounded (max 3 queued frames) so Present() always pairs 1:1 with the
-        // matching EvaluateFeature() frame across RDR2's separate record & present threads.
-        if (frameQueue_.size() >= 3) {
-            frameQueue_.pop_front();
+        const uint64_t seq = ++captureSeq_;
+        ID3D12CommandList* baseCmdList = static_cast<ID3D12CommandList*>(cmdList);
+
+        bool replaced = false;
+        for (auto& entry : pendingByCmdList_) {
+            if (entry.cmdList == baseCmdList) {
+                entry.frame = frame;
+                entry.captureSeq = seq;
+                replaced = true;
+                break;
+            }
         }
-        frameQueue_.push_back(frame);
-        lastValidFrame_ = frame;
+        if (!replaced) {
+            if (pendingByCmdList_.size() >= 16) {
+                pendingByCmdList_.erase(pendingByCmdList_.begin());
+                ++droppedPendingCount_;
+            }
+            pendingByCmdList_.push_back(PendingCmdFrame{baseCmdList, frame, seq});
+        }
+
+        latestRecordedFrame_ = frame;
+        hasLatestRecordedFallback_ = true;
+    }
+}
+
+void NGXInterceptor::OnCommandListsExecuted(UINT numCommandLists, ID3D12CommandList* const* ppCommandLists) {
+    if (numCommandLists == 0 || !ppCommandLists) {
+        return;
+    }
+
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (pendingByCmdList_.empty()) {
+        return;
+    }
+
+    uint64_t highestMatchedSeq = 0;
+    for (UINT i = 0; i < numCommandLists; ++i) {
+        ID3D12CommandList* execList = ppCommandLists[i];
+        if (!execList) {
+            continue;
+        }
+        for (auto it = pendingByCmdList_.begin(); it != pendingByCmdList_.end(); ++it) {
+            if (it->cmdList == execList) {
+                if (it->captureSeq >= highestMatchedSeq) {
+                    highestMatchedSeq = it->captureSeq;
+                    submittedFrame_ = it->frame;
+                    hasNewSubmittedFrame_ = true;
+                }
+                pendingByCmdList_.erase(it);
+                ++matchedExecCount_;
+                if (matchedExecCount_ == 1) {
+                    LOG_INFO("NGX->ExecuteCommandLists 1:1 command-list pairing verified (exact frame sync active).");
+                }
+                break;
+            }
+        }
+    }
+
+    // Discard any stale unsubmitted command lists older than the frame just submitted to GPU
+    if (highestMatchedSeq > 0 && !pendingByCmdList_.empty()) {
+        for (auto it = pendingByCmdList_.begin(); it != pendingByCmdList_.end(); ) {
+            if (it->captureSeq < highestMatchedSeq) {
+                it = pendingByCmdList_.erase(it);
+                ++droppedPendingCount_;
+            } else {
+                ++it;
+            }
+        }
     }
 }
 
 FrameResources NGXInterceptor::ConsumeLatestFrameResources() {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (!frameQueue_.empty()) {
-        FrameResources next = frameQueue_.front();
-        frameQueue_.pop_front();
+
+    if (hasNewSubmittedFrame_) {
+        hasNewSubmittedFrame_ = false;
         consecutiveEmptyPresents_ = 0;
-        return next;
+        lastValidFrame_ = submittedFrame_;
+        ++directMatchedPresents_;
+
+        if (!loggedSyncSummary_ && directMatchedPresents_ >= 120) {
+            loggedSyncSummary_ = true;
+            LOG_INFO(
+                "Frame sync check (120 presents): cmdListMatches=%llu, directMatched=%llu, emptyPresents=%llu, droppedPending=%llu.",
+                static_cast<unsigned long long>(matchedExecCount_),
+                static_cast<unsigned long long>(directMatchedPresents_),
+                static_cast<unsigned long long>(emptyPresentCount_),
+                static_cast<unsigned long long>(droppedPendingCount_));
+        }
+        return submittedFrame_;
     }
 
-    // Transient 1-2 frame thread-scheduling jitter between RDR2's record thread and Present thread:
-    // keep DLSS-G alive using lastValidFrame_ for a brief grace period instead of violently
-    // toggling DLSSGMode eOn -> eOff -> eOn (which resets optical flow and causes flickering).
-    // After 12 consecutive frames with no DLSS EvaluateFeature (real menu/loading screen), turn off.
+    // Fallback only before the first ExecuteCommandLists match (in case a secondary queue wasn't hooked)
+    if (matchedExecCount_ == 0 && hasLatestRecordedFallback_) {
+        hasLatestRecordedFallback_ = false;
+        consecutiveEmptyPresents_ = 0;
+        lastValidFrame_ = latestRecordedFrame_;
+        return latestRecordedFrame_;
+    }
+
+    // Transient 1-2 frame jitter or transition to pause/loading screen: keep DLSS-G alive briefly
+    // instead of toggling eOn -> eOff -> eOn on a single missed frame, then turn off cleanly.
     ++consecutiveEmptyPresents_;
-    if (lastValidFrame_.validThisFrame && consecutiveEmptyPresents_ <= 12) {
+    ++emptyPresentCount_;
+    if (lastValidFrame_.validThisFrame && consecutiveEmptyPresents_ <= 6) {
         FrameResources fallback = lastValidFrame_;
         fallback.reset = false;
         return fallback;

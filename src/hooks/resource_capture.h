@@ -7,9 +7,9 @@
 
 namespace rdr2mod {
 
-// 6-frame ring-buffered GPU capture pool for RDR2's transient Depth, Motion Vectors, and
+// 16-frame ring-buffered GPU capture pool for RDR2's transient Depth, Motion Vectors, and
 // HUD-less DLSS Output textures. Ring-buffering prevents Frame N+1 from overwriting Frame N's
-// textures while Streamline's asynchronous DLSS-G queue is still reading them on the GPU.
+// textures while Streamline's asynchronous DLSS-G / 6x MFG queue is still reading them on the GPU.
 class ResourceCapturePool {
 public:
     struct CapturedTexture {
@@ -20,20 +20,21 @@ public:
         DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
     };
 
-    static constexpr size_t kRingCount        = 8;
+    static constexpr size_t kRingCount        = 16;
     static constexpr size_t kSlotDepth        = 0;
     static constexpr size_t kSlotMotionVector = 1;
     static constexpr size_t kSlotHudlessColor = 2;
     static constexpr size_t kSlotCount        = 3;
 
     void Reset();
-    void AdvanceFrame();
+    size_t AcquireNextRingSlot();
 
     CapturedTexture CopyTextureOnCommandList(
         ID3D12Device* device,
         ID3D12GraphicsCommandList* cmdList,
         ID3D12Resource* source,
         D3D12_RESOURCE_STATES assumedSourceState,
+        size_t ringSlot,
         size_t slotIndex);
 
 private:
