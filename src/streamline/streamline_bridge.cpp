@@ -354,8 +354,37 @@ void StreamlineBridge::PreparePresent(
         logNextLatencySample_ = true;
     }
 
+    const bool wantDlssg = (cfg.dlssgMode != DLSSGModeSetting::Off) && status_.dlssgSupported && resources.validThisFrame;
+    const uint32_t targetGenFrames = std::clamp(cfg.numFramesToGenerate, 1u, std::max<uint32_t>(1u, status_.maxGeneratedFrames));
+
+    if (wantDlssg && lastAppliedNumGenFrames_ != 0 && targetGenFrames != lastAppliedNumGenFrames_) {
+        LOG_INFO("DLSS-G multiplier changed (%ux -> %ux) - flushing DLSS-G temporal history cleanly.",
+                 lastAppliedNumGenFrames_ + 1u, targetGenFrames + 1u);
+        lastAppliedNumGenFrames_ = targetGenFrames;
+        multiplierFlushFrames_ = 3;
+        postEnableResetFrames_ = 2;
+    }
+
+    const bool flushThisFrame = (multiplierFlushFrames_ > 0);
+    if (flushThisFrame) {
+        --multiplierFlushFrames_;
+    }
+
+    const bool allowDlssg = wantDlssg && !flushThisFrame;
+    if (allowDlssg && !wasDlssgActive_) {
+        postEnableResetFrames_ = std::max(postEnableResetFrames_, 2u);
+    }
+
+    sl::Constants effectiveConstants = constants;
+    if (flushThisFrame || postEnableResetFrames_ > 0) {
+        effectiveConstants.reset = sl::Boolean::eTrue;
+        if (allowDlssg && postEnableResetFrames_ > 0) {
+            --postEnableResetFrames_;
+        }
+    }
+
     if (fnSetConstants_) {
-        const sl::Result constRes = fnSetConstants_(constants, *currentFrameToken_, mainViewport_);
+        const sl::Result constRes = fnSetConstants_(effectiveConstants, *currentFrameToken_, mainViewport_);
         if (constRes != sl::Result::eOk) {
             LOG_DEBUG("slSetConstants returned %d.", static_cast<int>(constRes));
         }
@@ -439,10 +468,9 @@ void StreamlineBridge::PreparePresent(
         }
     }
 
-    const bool allowDlssg = (cfg.dlssgMode != DLSSGModeSetting::Off) && status_.dlssgSupported && resources.validThisFrame;
-
     ApplyReflexOptions(cfg, allowDlssg);
-    ApplyDLSSGOptions(cfg, resources, backbufferWidth, backbufferHeight, backbufferFormat, backbufferCount, allowDlssg);
+    ApplyDLSSGOptions(cfg, resources, backbufferWidth, backbufferHeight, backbufferFormat, backbufferCount, allowDlssg, flushThisFrame);
+    wasDlssgActive_ = status_.dlssgCurrentlyActive;
 }
 
 void StreamlineBridge::ApplyReflexOptions(const ModConfig& cfg, bool dlssgWillRun) {
@@ -481,7 +509,8 @@ void StreamlineBridge::ApplyDLSSGOptions(
     uint32_t backbufferHeight,
     DXGI_FORMAT backbufferFormat,
     uint32_t backbufferCount,
-    bool allowDlssg) {
+    bool allowDlssg,
+    bool releaseResourcesOnFlush) {
     if (!fnDLSSGSetOptions_) {
         status_.dlssgCurrentlyActive = false;
         status_.activeGeneratedFrames = 0;
@@ -497,7 +526,9 @@ void StreamlineBridge::ApplyDLSSGOptions(
         opts.numFramesToGenerate = 1;
     }
 
-    uint32_t flags = static_cast<uint32_t>(sl::DLSSGFlags::eRetainResourcesWhenOff);
+    // Normally retain VRAM resources across brief menu pauses, but release them cleanly
+    // during an F10 multiplier flush so stale optical-flow / swapchain history is destroyed.
+    uint32_t flags = releaseResourcesOnFlush ? 0u : static_cast<uint32_t>(sl::DLSSGFlags::eRetainResourcesWhenOff);
     if (cfg.disableDuringLoadingOrMenus) {
         flags |= static_cast<uint32_t>(sl::DLSSGFlags::eEnableFullscreenMenuDetection);
     }
@@ -517,6 +548,9 @@ void StreamlineBridge::ApplyDLSSGOptions(
     const sl::Result r = fnDLSSGSetOptions_(mainViewport_, opts);
     status_.dlssgCurrentlyActive = allowDlssg && (r == sl::Result::eOk);
     status_.activeGeneratedFrames = status_.dlssgCurrentlyActive ? opts.numFramesToGenerate : 0;
+    if (status_.dlssgCurrentlyActive) {
+        lastAppliedNumGenFrames_ = opts.numFramesToGenerate;
+    }
 
     uint32_t presented = 1;
     if (status_.dlssgCurrentlyActive) {

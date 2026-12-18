@@ -112,7 +112,8 @@ private:
         uint32_t backbufferHeight,
         DXGI_FORMAT backbufferFormat,
         uint32_t backbufferCount,
-        bool allowDlssg);
+        bool allowDlssg,
+        bool releaseResourcesOnFlush);
 
     // Core Streamline function pointer types
     using PFun_slInit = sl::Result (*)(const sl::Preferences&, uint64_t);
@@ -142,6 +143,10 @@ private:
     sl::ViewportHandle mainViewport_{0};
     bool logNextLatencySample_ = true;
     ReflexModeSetting lastLoggedReflexMode_ = ReflexModeSetting::LowLatencyWithBoost;
+    uint32_t lastAppliedNumGenFrames_ = 0;
+    uint32_t multiplierFlushFrames_ = 0;
+    uint32_t postEnableResetFrames_ = 0;
+    bool wasDlssgActive_ = false;
 
     // Core pointers
     PFun_slInit fnInit_ = nullptr;
