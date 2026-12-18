@@ -109,13 +109,18 @@ ResourceCapturePool::CapturedTexture ResourceCapturePool::CopyTextureOnCommandLi
         return result;
     }
 
+    const bool isMultiPlaneDepthStencil =
+        (slot.desc.Format == DXGI_FORMAT_R32G8X24_TYPELESS) ||
+        (slot.desc.Format == DXGI_FORMAT_R24G8_TYPELESS);
+    const UINT subresource = isMultiPlaneDepthStencil ? 0u : D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+
     D3D12_RESOURCE_BARRIER preBarriers[2]{};
     UINT preCount = 0;
 
     if (assumedSourceState != D3D12_RESOURCE_STATE_COPY_SOURCE) {
         preBarriers[preCount].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
         preBarriers[preCount].Transition.pResource = source;
-        preBarriers[preCount].Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+        preBarriers[preCount].Transition.Subresource = subresource;
         preBarriers[preCount].Transition.StateBefore = assumedSourceState;
         preBarriers[preCount].Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE;
         ++preCount;
@@ -124,7 +129,7 @@ ResourceCapturePool::CapturedTexture ResourceCapturePool::CopyTextureOnCommandLi
     if (slot.currentState != D3D12_RESOURCE_STATE_COPY_DEST) {
         preBarriers[preCount].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
         preBarriers[preCount].Transition.pResource = slot.copyTex.Get();
-        preBarriers[preCount].Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+        preBarriers[preCount].Transition.Subresource = subresource;
         preBarriers[preCount].Transition.StateBefore = slot.currentState;
         preBarriers[preCount].Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_DEST;
         ++preCount;
@@ -134,7 +139,22 @@ ResourceCapturePool::CapturedTexture ResourceCapturePool::CopyTextureOnCommandLi
         cmdList->ResourceBarrier(preCount, preBarriers);
     }
 
-    cmdList->CopyResource(slot.copyTex.Get(), source);
+    if (isMultiPlaneDepthStencil) {
+        // Copy Plane 0 (Depth) only so RDR2's Plane 1 (Stencil) state is never touched
+        D3D12_TEXTURE_COPY_LOCATION dstLoc{};
+        dstLoc.pResource = slot.copyTex.Get();
+        dstLoc.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+        dstLoc.SubresourceIndex = 0;
+
+        D3D12_TEXTURE_COPY_LOCATION srcLoc{};
+        srcLoc.pResource = source;
+        srcLoc.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+        srcLoc.SubresourceIndex = 0;
+
+        cmdList->CopyTextureRegion(&dstLoc, 0, 0, 0, &srcLoc, nullptr);
+    } else {
+        cmdList->CopyResource(slot.copyTex.Get(), source);
+    }
 
     D3D12_RESOURCE_BARRIER postBarriers[2]{};
     UINT postCount = 0;
@@ -142,7 +162,7 @@ ResourceCapturePool::CapturedTexture ResourceCapturePool::CopyTextureOnCommandLi
     if (assumedSourceState != D3D12_RESOURCE_STATE_COPY_SOURCE) {
         postBarriers[postCount].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
         postBarriers[postCount].Transition.pResource = source;
-        postBarriers[postCount].Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+        postBarriers[postCount].Transition.Subresource = subresource;
         postBarriers[postCount].Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_SOURCE;
         postBarriers[postCount].Transition.StateAfter = assumedSourceState;
         ++postCount;
@@ -150,7 +170,7 @@ ResourceCapturePool::CapturedTexture ResourceCapturePool::CopyTextureOnCommandLi
 
     postBarriers[postCount].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
     postBarriers[postCount].Transition.pResource = slot.copyTex.Get();
-    postBarriers[postCount].Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+    postBarriers[postCount].Transition.Subresource = subresource;
     postBarriers[postCount].Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
     postBarriers[postCount].Transition.StateAfter = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
     ++postCount;

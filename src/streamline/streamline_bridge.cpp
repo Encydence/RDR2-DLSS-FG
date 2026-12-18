@@ -511,6 +511,8 @@ void StreamlineBridge::ApplyDLSSGOptions(
     opts.colorBufferFormat = static_cast<uint32_t>(backbufferFormat);
     opts.mvecDepthWidth = mvW;
     opts.mvecDepthHeight = mvH;
+    opts.mvecBufferFormat = static_cast<uint32_t>(res.mvecFormat);
+    opts.depthBufferFormat = static_cast<uint32_t>(res.depthFormat);
 
     const sl::Result r = fnDLSSGSetOptions_(mainViewport_, opts);
     status_.dlssgCurrentlyActive = allowDlssg && (r == sl::Result::eOk);

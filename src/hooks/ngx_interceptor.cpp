@@ -123,9 +123,16 @@ NGXInterceptor::NVSDK_NGX_Result __cdecl NGXInterceptor::Hooked_EvaluateFeature(
     const NVSDK_NGX_Parameter* params,
     void* progressCallback) {
     auto& self = Instance();
+
+    // Capture Depth (Plane 0 only) and MotionVectors BEFORE NGX DLSS runs, when RDR2 has
+    // guaranteed them to be in clean NON_PIXEL_SHADER_RESOURCE state.
+    FrameResources captured{};
+    size_t ringSlot = 0;
+    const bool preCaptured = self.CaptureInputsBeforeEvaluate(cmdList, handle, params, captured, ringSlot);
+
     const NVSDK_NGX_Result res = self.origEvaluateFeature_(cmdList, handle, params, progressCallback);
-    if (NGXSucceeded(res)) {
-        self.OnEvaluateFeaturePost(cmdList, handle, params);
+    if (NGXSucceeded(res) && preCaptured) {
+        self.CommitCapturedFrame(cmdList, params, captured, ringSlot);
     }
     return res;
 }
@@ -152,73 +159,88 @@ void NGXInterceptor::OnCreateFeature(uint32_t featureId, NVSDK_NGX_Parameter* pa
              featureMvJittered_ ? 1 : 0);
 }
 
-void NGXInterceptor::OnEvaluateFeaturePost(
+bool NGXInterceptor::CaptureInputsBeforeEvaluate(
     ID3D12GraphicsCommandList* cmdList,
     const NVSDK_NGX_Handle* handle,
-    const NVSDK_NGX_Parameter* params) {
+    const NVSDK_NGX_Parameter* params,
+    FrameResources& outFrame,
+    size_t& outRingSlot) {
     if (!cmdList || !params) {
-        return;
+        return false;
     }
 
     if (dlssHandle_ && handle != dlssHandle_) {
-        return;
+        return false;
     }
 
     ID3D12Resource* depthRes = nullptr;
     ID3D12Resource* mvecRes = nullptr;
-    ID3D12Resource* outputRes = nullptr;
-
     params->Get("Depth", &depthRes);
     params->Get("MotionVectors", &mvecRes);
-    params->Get("Output", &outputRes);
 
     if (!depthRes || !mvecRes) {
-        return;
+        return false;
     }
 
     Microsoft::WRL::ComPtr<ID3D12Device> device;
     if (FAILED(cmdList->GetDevice(IID_PPV_ARGS(&device))) || !device) {
-        return;
+        return false;
     }
-
-    const ModConfig cfg = ConfigManager::Instance().GetSnapshot();
 
     // Acquire a dedicated slot in the 16-frame ring buffer so concurrent worker threads
     // and in-flight 2x-6x MFG frames can never overwrite each other's Depth / MVec copies.
-    const size_t ringSlot = capturePool_.AcquireNextRingSlot();
+    outRingSlot = capturePool_.AcquireNextRingSlot();
 
-    // Right after NGX DLSS EvaluateFeature, Depth & MotionVectors are in
-    // NON_PIXEL_SHADER_RESOURCE, and Output (upscaled HUD-less color) is in UNORDERED_ACCESS.
     const auto depthCopy = capturePool_.CopyTextureOnCommandList(
-        device.Get(), cmdList, depthRes, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, ringSlot, ResourceCapturePool::kSlotDepth);
+        device.Get(), cmdList, depthRes, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, outRingSlot, ResourceCapturePool::kSlotDepth);
 
     const auto mvecCopy = capturePool_.CopyTextureOnCommandList(
-        device.Get(), cmdList, mvecRes, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, ringSlot, ResourceCapturePool::kSlotMotionVector);
+        device.Get(), cmdList, mvecRes, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, outRingSlot, ResourceCapturePool::kSlotMotionVector);
 
-    ResourceCapturePool::CapturedTexture hudlessCopy{};
-    if (cfg.enableHudlessCapture && outputRes) {
-        hudlessCopy = capturePool_.CopyTextureOnCommandList(
-            device.Get(), cmdList, outputRes, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, ringSlot, ResourceCapturePool::kSlotHudlessColor);
+    outFrame = {};
+    outFrame.depth = depthCopy.resource;
+    outFrame.depthState = depthCopy.state;
+    outFrame.depthFormat = depthCopy.format;
+    outFrame.depthWidth = depthCopy.width;
+    outFrame.depthHeight = depthCopy.height;
+
+    outFrame.motionVectors = mvecCopy.resource;
+    outFrame.mvecState = mvecCopy.state;
+    outFrame.mvecFormat = mvecCopy.format;
+    outFrame.mvecWidth = mvecCopy.width;
+    outFrame.mvecHeight = mvecCopy.height;
+
+    outFrame.validThisFrame = (outFrame.depth != nullptr && outFrame.motionVectors != nullptr);
+    return outFrame.validThisFrame;
+}
+
+void NGXInterceptor::CommitCapturedFrame(
+    ID3D12GraphicsCommandList* cmdList,
+    const NVSDK_NGX_Parameter* params,
+    FrameResources& frame,
+    size_t ringSlot) {
+    if (!cmdList || !params || !frame.validThisFrame) {
+        return;
     }
 
-    FrameResources frame{};
-    frame.depth = depthCopy.resource;
-    frame.depthState = depthCopy.state;
-    frame.depthFormat = depthCopy.format;
-    frame.depthWidth = depthCopy.width;
-    frame.depthHeight = depthCopy.height;
-
-    frame.motionVectors = mvecCopy.resource;
-    frame.mvecState = mvecCopy.state;
-    frame.mvecFormat = mvecCopy.format;
-    frame.mvecWidth = mvecCopy.width;
-    frame.mvecHeight = mvecCopy.height;
-
-    frame.hudlessColor = hudlessCopy.resource;
-    frame.hudlessState = hudlessCopy.state;
-    frame.hudlessFormat = hudlessCopy.format;
-    frame.hudlessWidth = hudlessCopy.width;
-    frame.hudlessHeight = hudlessCopy.height;
+    // Only copy DLSS Output if enabled AND not pre-tonemap FP16 (avoids wasting ~66 MB/frame
+    // of 4K VRAM bandwidth and an unnecessary UAV barrier on RDR2's live DLSS output buffer).
+    const ModConfig cfg = ConfigManager::Instance().GetSnapshot();
+    ID3D12Resource* outputRes = nullptr;
+    params->Get("Output", &outputRes);
+    if (cfg.enableHudlessCapture && outputRes &&
+        outputRes->GetDesc().Format != DXGI_FORMAT_R16G16B16A16_FLOAT) {
+        Microsoft::WRL::ComPtr<ID3D12Device> device;
+        if (SUCCEEDED(cmdList->GetDevice(IID_PPV_ARGS(&device))) && device) {
+            const auto hudlessCopy = capturePool_.CopyTextureOnCommandList(
+                device.Get(), cmdList, outputRes, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, ringSlot, ResourceCapturePool::kSlotHudlessColor);
+            frame.hudlessColor = hudlessCopy.resource;
+            frame.hudlessState = hudlessCopy.state;
+            frame.hudlessFormat = hudlessCopy.format;
+            frame.hudlessWidth = hudlessCopy.width;
+            frame.hudlessHeight = hudlessCopy.height;
+        }
+    }
 
     // Query active DLSS render subrect dimensions & offsets (critical when DLSS Quality/Balanced/Performance
     // renders into a top-left subrect of a full-res texture, e.g., 2560x1440 inside 3840x2160).
@@ -258,7 +280,6 @@ void NGXInterceptor::OnEvaluateFeaturePost(
     frame.depthInverted = featureDepthInverted_;
     frame.mvLowRes = featureMvLowRes_;
     frame.mvJittered = featureMvJittered_;
-    frame.validThisFrame = (frame.depth != nullptr && frame.motionVectors != nullptr);
 
     static uint32_t s_lastLoggedW = 0;
     static uint32_t s_lastLoggedH = 0;

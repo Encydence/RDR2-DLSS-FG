@@ -103,10 +103,17 @@ private:
         void* progressCallback);
 
     void OnCreateFeature(uint32_t featureId, NVSDK_NGX_Parameter* params, NVSDK_NGX_Handle* handle);
-    void OnEvaluateFeaturePost(
+    bool CaptureInputsBeforeEvaluate(
         ID3D12GraphicsCommandList* cmdList,
         const NVSDK_NGX_Handle* handle,
-        const NVSDK_NGX_Parameter* params);
+        const NVSDK_NGX_Parameter* params,
+        FrameResources& outFrame,
+        size_t& outRingSlot);
+    void CommitCapturedFrame(
+        ID3D12GraphicsCommandList* cmdList,
+        const NVSDK_NGX_Parameter* params,
+        FrameResources& frame,
+        size_t ringSlot);
 
     bool HookNGXModule(HMODULE ngxModule, const wchar_t* moduleName);
 
